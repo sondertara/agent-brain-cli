@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from .config import load_config
+from .core.env import RuntimeEnv
 from .project import resolve_project
 
 
@@ -46,17 +47,18 @@ def _read_stdin_payload() -> dict:
         return {}
 
 
-def build_brief(payload: dict) -> str:
-    cfg = load_config()
-    data_dir = cfg.storage.resolved_data_dir()
+def build_brief(payload: dict, env: RuntimeEnv | None = None) -> str:
+    runtime = env or RuntimeEnv.from_system()
+    cfg = load_config(env=runtime)
+    data_dir = cfg.storage.resolved_data_dir(runtime)
     global_idx = _read_index(data_dir / "memory" / "global" / "index.md")
 
     cwd_raw = payload.get("cwd") or os.getcwd()
-    cwd = Path(str(cwd_raw)).expanduser() if cwd_raw else None
+    cwd = runtime.expand_path(str(cwd_raw)) if cwd_raw else None
     ws_raw = payload.get("workspacePaths")
     ws_list = [str(x) for x in ws_raw if str(x).strip()] if isinstance(ws_raw, list) else None
 
-    proj_match = resolve_project(cwd, ws_list, data_dir / "memory" / "projects")
+    proj_match = resolve_project(cwd, ws_list, data_dir / "memory" / "projects", env=runtime)
 
     sections: list[str] = []
     if global_idx:
@@ -99,9 +101,9 @@ def format_output(harness: str, brief: str) -> str:
     return "{}"
 
 
-def run_session_start(harness: str) -> int:
+def run_session_start(harness: str, env: RuntimeEnv | None = None) -> int:
     try:
-        brief = build_brief(_read_stdin_payload())
+        brief = build_brief(_read_stdin_payload(), env=env)
         out = format_output(harness, brief)
         if out:
             print(out)

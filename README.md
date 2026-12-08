@@ -38,7 +38,22 @@ agent-brain project rm <slug-or-dir> [--purge]
 agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
 ```
 
-## 4. 构建离线部署包
+## 4. 源码结构与测试
+
+```text
+src/agent_brain/
+├── core/          # RuntimeEnv 依赖注入上下文与 FilePatcher 原子修补器
+├── backends/      # BasicMemoryClient 外部网关与 Embedding 探活
+├── integrations/  # 5 宿主 Adapter (Antigravity/Claude/Cursor/OMP/Codex) + SkillManager
+└── assets/        # builtin_skills / rules / systemd / vault_skeleton
+```
+
+```bash
+# 运行标准库单元测试（沙箱隔离，不触碰真实宿主配置）
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+## 5. 构建离线部署包
 
 ```bash
 bash scripts/build-offline-bundle.sh \

@@ -2,28 +2,27 @@
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
-from . import paths
 from .config import AppConfig
+from .core.env import RuntimeEnv, read_json_dict, write_json_atomic, write_text_atomic
 
 
 VCS_MARKERS = (".git", ".hg", ".jj", ".svn")
 AGENT_MARKERS = (".agents", ".agent", ".claude")
 
 
-def excluded_roots() -> set[Path]:
+def excluded_roots(env: RuntimeEnv | None = None) -> set[Path]:
+    runtime = env or RuntimeEnv.from_system()
     roots = {Path("/"), Path("/tmp")}
     try:
         roots.add(Path("/tmp").resolve())
     except OSError:
         pass
     try:
-        roots.add(Path.home().resolve())
+        roots.add(runtime.home.resolve())
     except OSError:
         pass
     return roots
@@ -37,15 +36,22 @@ def sanitize_slug(name: str) -> str:
     return cleaned
 
 
-def load_projects_map() -> dict[str, str]:
-    raw = paths.read_json_dict(paths.projects_file())
+def load_projects_map(env: RuntimeEnv | None = None) -> dict[str, str]:
+    runtime = env or RuntimeEnv.from_system()
+    raw = read_json_dict(runtime.projects_file)
     return {str(k): str(v) for k, v in raw.items()}
 
 
-def save_projects_map(mapping: dict[str, str], *, dry_run: bool = False) -> None:
+def save_projects_map(
+    mapping: dict[str, str],
+    *,
+    env: RuntimeEnv | None = None,
+    dry_run: bool = False,
+) -> None:
     if dry_run:
         return
-    paths.write_json_atomic(paths.projects_file(), dict(sorted(mapping.items())))
+    runtime = env or RuntimeEnv.from_system()
+    write_json_atomic(runtime.projects_file, dict(sorted(mapping.items())))
 
 
 def _match_bound_project(start: Path, mapping: dict[str, str]) -> tuple[str, Path] | None:
@@ -110,16 +116,19 @@ def resolve_project(
     cwd: Path | None,
     workspace_paths: list[str] | None,
     projects_dir: Path,
+    *,
+    env: RuntimeEnv | None = None,
 ) -> tuple[str, Path] | None:
     """Resolve active project index using 4-tier fallback without requiring Git."""
-    excluded = excluded_roots()
-    mapping = load_projects_map()
+    runtime = env or RuntimeEnv.from_system()
+    excluded = excluded_roots(runtime)
+    mapping = load_projects_map(runtime)
 
     starts: list[Path] = []
     if cwd is not None:
         starts.append(cwd)
     for ws in workspace_paths or []:
-        ws_path = Path(ws).expanduser()
+        ws_path = runtime.expand_path(ws)
         if ws_path not in starts:
             starts.append(ws_path)
 
@@ -172,32 +181,39 @@ def resolve_project(
     return None
 
 
-def _detect_root_for_init(target: Path) -> Path:
+def _detect_root_for_init(target: Path, excluded: set[Path]) -> Path:
     resolved = target.resolve()
-    excluded = excluded_roots()
     if resolved in excluded:
         raise ValueError(f"Refusing to bind root/home/tmp directory as a project: {resolved}")
-    # If inside a VCS repo and user passed a subdir without specifying root, snap to VCS root only if target == cwd
     return resolved
 
 
-def init_project(cfg: AppConfig, target_dir: str | None, slug_override: str | None, *, dry_run: bool = False) -> tuple[str, Path]:
-    raw_target = Path(target_dir).expanduser() if target_dir else Path.cwd()
+def init_project(
+    cfg: AppConfig,
+    target_dir: str | None,
+    slug_override: str | None,
+    *,
+    env: RuntimeEnv | None = None,
+    dry_run: bool = False,
+) -> tuple[str, Path]:
+    runtime = env or RuntimeEnv.from_system()
+    raw_target = runtime.expand_path(target_dir) if target_dir else Path.cwd()
     if not raw_target.exists():
         raise FileNotFoundError(f"Target directory does not exist: {raw_target}")
     if not raw_target.is_dir():
         raise NotADirectoryError(f"Target path is not a directory: {raw_target}")
 
-    root_dir = _detect_root_for_init(raw_target)
+    excluded = excluded_roots(runtime)
+    root_dir = _detect_root_for_init(raw_target, excluded)
     if target_dir is None:
-        vcs_root = _walk_up_for_markers(root_dir, VCS_MARKERS, excluded_roots())
+        vcs_root = _walk_up_for_markers(root_dir, VCS_MARKERS, excluded)
         if vcs_root is not None:
             root_dir = vcs_root
 
     slug = sanitize_slug(slug_override or root_dir.name)
-    data_dir = cfg.storage.resolved_data_dir()
+    data_dir = cfg.storage.resolved_data_dir(runtime)
     proj_mem_dir = data_dir / "memory" / "projects" / slug
-    template_dir = paths.templates_dir() / "memory" / "projects" / "_template"
+    template_dir = runtime.assets_dir / "vault_skeleton" / "memory" / "projects" / "_template"
     global_index = data_dir / "memory" / "global" / "index.md"
 
     if proj_mem_dir.exists():
@@ -213,7 +229,7 @@ def init_project(cfg: AppConfig, target_dir: str | None, slug_override: str | No
                         "**仓库路径 / 技术栈**：待补充",
                         f"**仓库路径 / 技术栈**：`{root_dir}`",
                     )
-                paths.write_text_atomic(proj_mem_dir / tmpl.name, text)
+                write_text_atomic(proj_mem_dir / tmpl.name, text)
 
     pointer = f"- [[projects/{slug}/index]] — `{root_dir}`"
     if global_index.is_file():
@@ -222,25 +238,26 @@ def init_project(cfg: AppConfig, target_dir: str | None, slug_override: str | No
             print(f"Registering pointer in {global_index}")
             if not dry_run:
                 sep = "" if gi_text.endswith("\n") else "\n"
-                paths.write_text_atomic(global_index, f"{gi_text}{sep}{pointer}\n")
+                write_text_atomic(global_index, f"{gi_text}{sep}{pointer}\n")
 
-    mapping = load_projects_map()
+    mapping = load_projects_map(runtime)
     mapping[str(root_dir)] = slug
-    save_projects_map(mapping, dry_run=dry_run)
+    save_projects_map(mapping, env=runtime, dry_run=dry_run)
     print(f"Bound path {root_dir} -> projects/{slug}")
 
-    bm = paths.bm_bin()
-    if not dry_run and bm.is_file():
-        env = dict(os.environ, BASIC_MEMORY_NO_PROMOS="1")
-        subprocess.run([str(bm), "reindex", "--search", "--project", "brain"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    if not dry_run and runtime.bm_bin.is_file():
+        from .backends.basic_memory import BasicMemoryClient
+
+        BasicMemoryClient(runtime).reindex_search_quiet(dry_run=dry_run)
 
     return slug, proj_mem_dir
 
 
-def list_projects(cfg: AppConfig) -> list[dict[str, object]]:
-    data_dir = cfg.storage.resolved_data_dir()
+def list_projects(cfg: AppConfig, *, env: RuntimeEnv | None = None) -> list[dict[str, object]]:
+    runtime = env or RuntimeEnv.from_system()
+    data_dir = cfg.storage.resolved_data_dir(runtime)
     projects_dir = data_dir / "memory" / "projects"
-    mapping = load_projects_map()
+    mapping = load_projects_map(runtime)
 
     paths_by_slug: dict[str, list[str]] = {}
     for p_str, slug in mapping.items():
@@ -265,10 +282,18 @@ def list_projects(cfg: AppConfig) -> list[dict[str, object]]:
     return rows
 
 
-def remove_project(cfg: AppConfig, target: str, *, purge: bool = False, dry_run: bool = False) -> None:
-    mapping = load_projects_map()
+def remove_project(
+    cfg: AppConfig,
+    target: str,
+    *,
+    env: RuntimeEnv | None = None,
+    purge: bool = False,
+    dry_run: bool = False,
+) -> None:
+    runtime = env or RuntimeEnv.from_system()
+    mapping = load_projects_map(runtime)
     candidate_path: str | None = None
-    p = Path(target).expanduser()
+    p = runtime.expand_path(target)
     if p.exists() or target.startswith(("/", "~", ".")):
         try:
             candidate_path = str(p.resolve())
@@ -290,14 +315,14 @@ def remove_project(cfg: AppConfig, target: str, *, purge: bool = False, dry_run:
         affected_slugs.add(target)
 
     if removed_bindings:
-        save_projects_map(new_mapping, dry_run=dry_run)
+        save_projects_map(new_mapping, env=runtime, dry_run=dry_run)
         for bp, sl in removed_bindings:
             print(f"Unbound {bp} (slug={sl})")
     else:
         print(f"No local path binding matched {target!r}")
 
     if purge:
-        data_dir = cfg.storage.resolved_data_dir()
+        data_dir = cfg.storage.resolved_data_dir(runtime)
         global_index = data_dir / "memory" / "global" / "index.md"
         for slug in sorted(affected_slugs):
             if slug == "_template":
@@ -312,5 +337,5 @@ def remove_project(cfg: AppConfig, target: str, *, purge: bool = False, dry_run:
                 filtered = [ln for ln in lines if f"projects/{slug}/index" not in ln]
                 if len(filtered) != len(lines):
                     if not dry_run:
-                        paths.write_text_atomic(global_index, "".join(filtered))
+                        write_text_atomic(global_index, "".join(filtered))
                     print(f"Removed pointer for {slug} from {global_index}")

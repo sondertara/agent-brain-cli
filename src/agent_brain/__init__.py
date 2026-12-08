@@ -1,3 +1,3 @@
-"""Lightweight file-first multi-agent memory and skill governance CLI."""
+"""Unified multi-agent memory & skill governance CLI."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -8,21 +8,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from .core.env import RuntimeEnv, VALID_AGENTS, write_text_atomic
 
 
 VALID_PROVIDERS = ("openai", "fastembed", "litellm")
 VALID_UNINSTALL_POLICIES = ("materialize", "unlink")
-VALID_AGENTS = ("antigravity", "claude", "cursor", "omp", "codex")
 
 
 @dataclass
 class StorageConfig:
     data_dir: str = "~/agent-brain"
 
-    def resolved_data_dir(self) -> Path:
-        env_override = os.environ.get("AGENT_BRAIN_DATA_DIR")
-        raw = env_override if env_override else self.data_dir
+    def resolved_data_dir(self, env: RuntimeEnv | None = None) -> Path:
+        environ = env.environ if env is not None else os.environ
+        raw = environ.get("AGENT_BRAIN_DATA_DIR") or self.data_dir
+        if env is not None:
+            return env.expand_path(raw).resolve()
         return Path(raw).expanduser().resolve()
 
 
@@ -82,8 +83,8 @@ def validate_config(cfg: AppConfig) -> AppConfig:
     return cfg
 
 
-def load_config(path: Path | None = None) -> AppConfig:
-    cfg_path = path or paths.config_file()
+def load_config(path: Path | None = None, *, env: RuntimeEnv | None = None) -> AppConfig:
+    cfg_path = path or (env.config_file if env is not None else RuntimeEnv.from_system().config_file)
     cfg = AppConfig()
     if not cfg_path.is_file():
         return cfg
@@ -177,11 +178,17 @@ def render_toml(cfg: AppConfig) -> str:
     return rendered
 
 
-def save_config(cfg: AppConfig, path: Path | None = None, *, dry_run: bool = False) -> Path:
-    cfg_path = path or paths.config_file()
+def save_config(
+    cfg: AppConfig,
+    path: Path | None = None,
+    *,
+    env: RuntimeEnv | None = None,
+    dry_run: bool = False,
+) -> Path:
+    cfg_path = path or (env.config_file if env is not None else RuntimeEnv.from_system().config_file)
     content = render_toml(cfg)
     if not dry_run:
-        paths.write_text_atomic(cfg_path, content, mode=0o600)
+        write_text_atomic(cfg_path, content, mode=0o600)
     return cfg_path
 
 

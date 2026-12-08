@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import argparse
-import os
+import json
 import subprocess
 import sys
 
-from . import __version__, agents, doctor, hook, paths, project, uninstall, vault
+from . import __version__, doctor, hook, integrations, project, uninstall, vault
+from .backends.basic_memory import BasicMemoryClient
 from .config import load_config, render_toml, save_config, set_config_values
+from .core.env import RuntimeEnv
 
 
-def _cmd_sync(args: argparse.Namespace) -> int:
-    cfg = load_config()
+def _cmd_sync(args: argparse.Namespace, env: RuntimeEnv) -> int:
+    cfg = load_config(env=env)
     if args.data_dir:
         cfg.storage.data_dir = args.data_dir
     if args.embed_url:
@@ -27,17 +29,17 @@ def _cmd_sync(args: argparse.Namespace) -> int:
         else:
             cfg.agents.targets = [x.strip().lower() for x in args.agents.split(",") if x.strip()]
 
-    data_dir = cfg.storage.resolved_data_dir()
+    data_dir = cfg.storage.resolved_data_dir(env)
     print(f"==> [1/4] Syncing data vault ({data_dir}) & builtin skills")
-    vault.ensure_vault(data_dir, dry_run=args.dry_run)
-    vault.sync_builtin_skills(dry_run=args.dry_run)
+    vault.ensure_vault(data_dir, env, dry_run=args.dry_run)
+    vault.sync_builtin_skills(env, dry_run=args.dry_run)
 
     print("==> [2/4] Writing config.toml & runtime env")
-    save_config(cfg, dry_run=args.dry_run)
-    vault.write_env_file(cfg, dry_run=args.dry_run)
+    save_config(cfg, env=env, dry_run=args.dry_run)
+    vault.write_env_file(cfg, env, dry_run=args.dry_run)
 
     print("==> [3/4] Configuring Basic Memory & rebuilding index")
-    vault.sync_basic_memory(
+    BasicMemoryClient(env).sync_config_and_index(
         cfg,
         dry_run=args.dry_run,
         force_reindex=args.reindex,
@@ -48,8 +50,9 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     embed_flag = None
     if args.installed_embed_service is not None:
         embed_flag = args.installed_embed_service == "true"
-    agents.install_all(
+    integrations.sync_all(
         cfg,
+        env=env,
         agents_override=args.agents,
         installed_embed_service=embed_flag,
         dry_run=args.dry_run,
@@ -58,15 +61,15 @@ def _cmd_sync(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_config(args: argparse.Namespace) -> int:
+def _cmd_config(args: argparse.Namespace, env: RuntimeEnv) -> int:
     sub = args.config_cmd or "show"
-    cfg_path = paths.config_file()
+    cfg_path = env.config_file
 
     if sub == "path":
         print(cfg_path)
         return 0
 
-    cfg = load_config(cfg_path)
+    cfg = load_config(cfg_path, env=env)
     if sub == "show":
         if not cfg_path.is_file():
             print(f"# {cfg_path} does not exist yet (showing defaults):\n")
@@ -75,28 +78,27 @@ def _cmd_config(args: argparse.Namespace) -> int:
 
     if sub == "edit":
         if not cfg_path.is_file():
-            save_config(cfg, cfg_path)
-        editor = os.environ.get("EDITOR") or os.environ.get("VISUAL") or "vi"
+            save_config(cfg, cfg_path, env=env)
+        editor = env.environ.get("EDITOR") or env.environ.get("VISUAL") or "vi"
         return subprocess.run([editor, str(cfg_path)]).returncode
 
     if sub == "set":
         cfg = set_config_values(cfg, args.assignments)
-        save_config(cfg, cfg_path)
+        save_config(cfg, cfg_path, env=env)
         print(f"Updated {cfg_path}. Run 'agent-brain sync' to apply changes.")
         return 0
 
     raise ValueError(f"Unknown config subcommand: {sub}")
 
 
-def _cmd_project(args: argparse.Namespace) -> int:
-    cfg = load_config()
+def _cmd_project(args: argparse.Namespace, env: RuntimeEnv) -> int:
+    cfg = load_config(env=env)
     if args.project_cmd == "init":
-        project.init_project(cfg, args.dir, args.slug, dry_run=args.dry_run)
+        project.init_project(cfg, args.dir, args.slug, env=env, dry_run=args.dry_run)
         return 0
     if args.project_cmd == "list":
-        rows = project.list_projects(cfg)
+        rows = project.list_projects(cfg, env=env)
         if args.json:
-            import json
             print(json.dumps(rows, indent=2, ensure_ascii=False))
             return 0
         if not rows:
@@ -108,7 +110,7 @@ def _cmd_project(args: argparse.Namespace) -> int:
             print(f"{row['slug']} [{status}] -> {bps}")
         return 0
     if args.project_cmd == "rm":
-        project.remove_project(cfg, args.target, purge=args.purge, dry_run=args.dry_run)
+        project.remove_project(cfg, args.target, env=env, purge=args.purge, dry_run=args.dry_run)
         return 0
     raise ValueError(f"Unknown project subcommand: {args.project_cmd}")
 
@@ -138,7 +140,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--json", action="store_true", help="Output JSON")
 
     # doctor (alias: verify)
-    sub.add_parser("doctor", aliases=["verify"], help="Run full end-to-end health, embedding, hook, and hygiene checks")
+    p_doc = sub.add_parser("doctor", aliases=["verify"], help="Run full end-to-end health, embedding, hook, and hygiene checks")
+    p_doc.add_argument("--json", action="store_true", help="Output JSON")
 
     # config
     p_cfg = sub.add_parser("config", help="View or update ~/.config/agent-brain/config.toml")
@@ -186,20 +189,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    env = RuntimeEnv.from_system()
 
     try:
         if args.command == "sync":
-            return _cmd_sync(args)
+            return _cmd_sync(args, env)
         if args.command == "status":
-            return doctor.run_status(as_json=args.json)
+            return doctor.run_status(env=env, as_json=args.json)
         if args.command in ("doctor", "verify"):
-            return doctor.run_doctor()
+            return doctor.run_doctor(env=env, as_json=args.json)
         if args.command == "config":
-            return _cmd_config(args)
+            return _cmd_config(args, env)
         if args.command == "project":
-            return _cmd_project(args)
+            return _cmd_project(args, env)
         if args.command == "uninstall":
             return uninstall.run_uninstall(
+                env=env,
                 purge_data=args.purge_data,
                 remove_embed=args.remove_embed,
                 unlink_skills=args.unlink_skills,
@@ -208,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
             )
         if args.command == "hook" and args.hook_cmd == "session-start":
-            return hook.run_session_start(args.harness)
+            return hook.run_session_start(args.harness, env=env)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

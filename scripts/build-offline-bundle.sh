@@ -50,7 +50,7 @@ else
   cp -a "${DATA_HOME}/models/qwen3-embed/." "$STAGE/models/qwen3-embed/"
 fi
 chmod +x "$STAGE/bin/llama.cpp/llama-server"
-cp -a "$REPO_DIR/src/agent_brain/templates/llama-embed.service" "$STAGE/config/llama-embed.service"
+cp -a "$REPO_DIR/src/agent_brain/assets/systemd/llama-embed.service" "$STAGE/config/llama-embed.service"
 
 echo "==> [2/6] Staging uv binary (preferring static musl x86_64)"
 UV_STAGE_DL="$WORK_DIR/uv-musl.tar.gz"
@@ -75,7 +75,9 @@ echo "==> [4/6] Building offline wheelhouse (agent-brain + basic-memory)"
 VENV_PY="$DATA_HOME/agent-brain/venv/bin/python"
 [[ -x "$VENV_PY" ]] || { echo "Missing $VENV_PY — install live host first." >&2; exit 1; }
 
-uvx --python 3.12 --with pip --with setuptools --with wheel python -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$REPO_DIR"
+mkdir -p "$WORK_DIR/pkg-src"
+tar -C "$REPO_DIR" --exclude='.git' --exclude='dist' --exclude='build' --exclude='*.egg-info' --exclude='__pycache__' -cf - . | tar -C "$WORK_DIR/pkg-src" -xf -
+uvx --python 3.12 --with pip --with setuptools --with wheel python -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$WORK_DIR/pkg-src"
 uv pip freeze --python "$VENV_PY" | grep -vE '^(agent-brain==|agent-brain @)' > "$WORK_DIR/requirements.lock"
 uvx --python 3.12 --with pip python -m pip download --dest "$STAGE/wheels" -r "$WORK_DIR/requirements.lock"
 for sdist in "$STAGE/wheels"/*.tar.gz "$STAGE/wheels"/*.zip; do
@@ -394,7 +396,8 @@ echo "==> [6/6] Generating SHA256SUMS and packing $OUTPUT"
     config/llama-embed.service \
     install.sh \
     uninstall.sh \
-    doctor.sh > SHA256SUMS
+    doctor.sh \
+    run-embed.sh > SHA256SUMS
 )
 mkdir -p "$(dirname "$OUTPUT")"
 tar -czf "$OUTPUT" -C "$WORK_DIR" agent-brain-bundle
