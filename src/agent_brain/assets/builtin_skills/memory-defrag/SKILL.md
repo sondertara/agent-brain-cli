@@ -20,4 +20,4 @@ description: Periodic maintenance skill for Basic Memory (`<data_dir>/memory/`) 
 
 ## 3. Verify Index
 
-After edits, trigger `agent-brain sync --reindex` (or `basic-memory reindex --project brain`) if needed and confirm L0 indexes remain under ~300 tokens.
+After edits, trigger `agent-brain doctor --fix --reindex` (or `basic-memory reindex --project brain`) if needed and confirm L0 indexes remain under ~300 tokens.

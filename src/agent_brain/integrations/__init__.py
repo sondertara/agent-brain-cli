@@ -60,6 +60,7 @@ def sync_all(
     *,
     agents_override: str | None = None,
     installed_embed_service: bool | None = None,
+    repo_url: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     runtime = env or RuntimeEnv.from_system()
@@ -98,6 +99,12 @@ def sync_all(
     if installed_embed_service is True:
         installed_embed = True
 
+    saved_repo_url = (
+        repo_url.strip()
+        if repo_url and repo_url.strip()
+        else str(existing_state.get("repo_url") or "")
+    )
+
     omp_prev = state_updates.get("omp_prev", existing_state.get("omp_prev") or {})
     new_state: dict[str, Any] = {
         "data_dir": str(data_dir),
@@ -108,6 +115,7 @@ def sync_all(
         "user_skill_links": user_skill_links,
         "omp_prev": omp_prev,
         "installed_embed_service": installed_embed,
+        "repo_url": saved_repo_url,
     }
     if not dry_run:
         write_json_atomic(state_path, new_state, mode=0o600)

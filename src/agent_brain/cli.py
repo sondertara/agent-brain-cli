@@ -7,58 +7,32 @@ import json
 import subprocess
 import sys
 
-from . import __version__, doctor, hook, integrations, project, uninstall, vault
-from .backends.basic_memory import BasicMemoryClient
+from . import __version__, doctor, hook, project, reconcile, uninstall, update
 from .config import load_config, render_toml, save_config, set_config_values
 from .core.env import RuntimeEnv
 
 
-def _cmd_sync(args: argparse.Namespace, env: RuntimeEnv) -> int:
-    cfg = load_config(env=env)
-    if args.data_dir:
-        cfg.storage.data_dir = args.data_dir
-    if args.embed_url:
-        cfg.embedding.api_base = args.embed_url
-    if args.embed_model:
-        cfg.embedding.model = args.embed_model
-    if args.embed_dim:
-        cfg.embedding.dimensions = args.embed_dim
-    if args.agents:
-        if args.agents.strip().lower() == "auto":
-            cfg.agents.targets = "auto"
-        else:
-            cfg.agents.targets = [x.strip().lower() for x in args.agents.split(",") if x.strip()]
-
-    data_dir = cfg.storage.resolved_data_dir(env)
-    print(f"==> [1/4] Syncing data vault ({data_dir}) & builtin skills")
-    vault.ensure_vault(data_dir, env, dry_run=args.dry_run)
-    vault.sync_builtin_skills(env, dry_run=args.dry_run)
-
-    print("==> [2/4] Writing config.toml & runtime env")
-    save_config(cfg, env=env, dry_run=args.dry_run)
-    vault.write_env_file(cfg, env, dry_run=args.dry_run)
-
-    print("==> [3/4] Configuring Basic Memory & rebuilding index")
-    BasicMemoryClient(env).sync_config_and_index(
-        cfg,
-        dry_run=args.dry_run,
-        force_reindex=args.reindex,
-        fallback_fastembed=args.fallback_fastembed,
-    )
-
-    print("==> [4/4] Integrating coding agents")
-    embed_flag = None
-    if args.installed_embed_service is not None:
-        embed_flag = args.installed_embed_service == "true"
-    integrations.sync_all(
-        cfg,
-        env=env,
-        agents_override=args.agents,
-        installed_embed_service=embed_flag,
-        dry_run=args.dry_run,
-    )
-    print("\nSync complete. Run 'agent-brain doctor' to verify.")
-    return 0
+def _cmd_doctor(args: argparse.Namespace, env: RuntimeEnv) -> int:
+    if args.fix:
+        embed_flag = None
+        if args.installed_embed_service is not None:
+            embed_flag = args.installed_embed_service == "true"
+        reconcile.reconcile(
+            env,
+            data_dir=args.data_dir,
+            embed_url=args.embed_url,
+            embed_model=args.embed_model,
+            embed_dim=args.embed_dim,
+            agents=args.agents,
+            repo_url=args.repo_url,
+            installed_embed_service=embed_flag,
+            force_reindex=args.reindex,
+            fallback_fastembed=args.fallback_fastembed,
+            dry_run=args.dry_run,
+        )
+        if args.no_check or args.dry_run:
+            return 0
+    return doctor.run_doctor(env=env, as_json=args.json)
 
 
 def _cmd_config(args: argparse.Namespace, env: RuntimeEnv) -> int:
@@ -79,13 +53,27 @@ def _cmd_config(args: argparse.Namespace, env: RuntimeEnv) -> int:
     if sub == "edit":
         if not cfg_path.is_file():
             save_config(cfg, cfg_path, env=env)
+        before = cfg_path.read_text(encoding="utf-8")
         editor = env.environ.get("EDITOR") or env.environ.get("VISUAL") or "vi"
-        return subprocess.run([editor, str(cfg_path)]).returncode
+        rc = subprocess.run([editor, str(cfg_path)]).returncode
+        if rc != 0:
+            return rc
+        after = cfg_path.read_text(encoding="utf-8") if cfg_path.is_file() else ""
+        if after != before:
+            load_config(cfg_path, env=env)
+            if not args.no_apply:
+                print(f"Updated {cfg_path}. Applying changes...")
+                reconcile.reconcile(env)
+        return 0
 
     if sub == "set":
         cfg = set_config_values(cfg, args.assignments)
         save_config(cfg, cfg_path, env=env)
-        print(f"Updated {cfg_path}. Run 'agent-brain sync' to apply changes.")
+        if args.no_apply:
+            print(f"Updated {cfg_path}.")
+            return 0
+        print(f"Updated {cfg_path}. Applying changes...")
+        reconcile.reconcile(env)
         return 0
 
     raise ValueError(f"Unknown config subcommand: {sub}")
@@ -123,34 +111,36 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # sync
-    p_sync = sub.add_parser("sync", help="Idempotently converge vault, config, Basic Memory, and agent integrations")
-    p_sync.add_argument("--data-dir", help="Override storage.data_dir in config.toml")
-    p_sync.add_argument("--embed-url", help="Override embedding.api_base")
-    p_sync.add_argument("--embed-model", help="Override embedding.model")
-    p_sync.add_argument("--embed-dim", type=int, help="Override embedding.dimensions")
-    p_sync.add_argument("--agents", help="Comma-separated agents or 'auto'")
-    p_sync.add_argument("--fallback-fastembed", action="store_true", help="Fallback to fastembed if api_base is unreachable")
-    p_sync.add_argument("--reindex", action="store_true", help="Force full Basic Memory reindex")
-    p_sync.add_argument("--installed-embed-service", choices=["true", "false"], default=None, help=argparse.SUPPRESS)
-    p_sync.add_argument("--dry-run", action="store_true", help="Print actions without modifying disk")
-
     # status
     p_status = sub.add_parser("status", help="Show current config, vault stats, integrated agents, and bound projects")
     p_status.add_argument("--json", action="store_true", help="Output JSON")
 
     # doctor (alias: verify)
-    p_doc = sub.add_parser("doctor", aliases=["verify"], help="Run full end-to-end health, embedding, hook, and hygiene checks")
+    p_doc = sub.add_parser("doctor", aliases=["verify"], help="Verify health, or converge/repair configuration and links with --fix")
+    p_doc.add_argument("--fix", action="store_true", help="Converge vault, config, Basic Memory index, and agent integrations")
+    p_doc.add_argument("--reindex", action="store_true", help="(with --fix) Force full Basic Memory reindex")
     p_doc.add_argument("--json", action="store_true", help="Output JSON")
+    p_doc.add_argument("--dry-run", action="store_true", help="(with --fix) Print actions without modifying disk")
+    p_doc.add_argument("--no-check", action="store_true", help=argparse.SUPPRESS)
+    p_doc.add_argument("--data-dir", help=argparse.SUPPRESS)
+    p_doc.add_argument("--embed-url", help=argparse.SUPPRESS)
+    p_doc.add_argument("--embed-model", help=argparse.SUPPRESS)
+    p_doc.add_argument("--embed-dim", type=int, help=argparse.SUPPRESS)
+    p_doc.add_argument("--agents", help=argparse.SUPPRESS)
+    p_doc.add_argument("--fallback-fastembed", action="store_true", help=argparse.SUPPRESS)
+    p_doc.add_argument("--installed-embed-service", choices=["true", "false"], default=None, help=argparse.SUPPRESS)
+    p_doc.add_argument("--repo-url", help=argparse.SUPPRESS)
 
     # config
     p_cfg = sub.add_parser("config", help="View or update ~/.config/agent-brain/config.toml")
     cfg_sub = p_cfg.add_subparsers(dest="config_cmd")
     cfg_sub.add_parser("show", help="Print active configuration (default)")
     cfg_sub.add_parser("path", help="Print config.toml path")
-    cfg_sub.add_parser("edit", help="Open config.toml in $EDITOR")
-    p_cfg_set = cfg_sub.add_parser("set", help="Atomically update one or more config keys (e.g. embedding.model=...)")
+    p_cfg_edit = cfg_sub.add_parser("edit", help="Open config.toml in $EDITOR and apply changes")
+    p_cfg_edit.add_argument("--no-apply", action="store_true", help="Save edits without running reconciliation")
+    p_cfg_set = cfg_sub.add_parser("set", help="Atomically update config keys and apply changes")
     p_cfg_set.add_argument("assignments", nargs="+", metavar="KEY=VAL")
+    p_cfg_set.add_argument("--no-apply", action="store_true", help="Save changes without running reconciliation")
 
     # project
     p_proj = sub.add_parser("project", help="Manage project memory directories and local path bindings")
@@ -168,6 +158,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_proj_rm.add_argument("--purge", action="store_true", help="Also delete memory/projects/<slug>/ and global pointer")
     p_proj_rm.add_argument("--dry-run", action="store_true")
 
+    # update (alias: upgrade)
+    p_upd = sub.add_parser("update", aliases=["upgrade"], help="In-place upgrade via online Git repository or offline bundle")
+    p_upd.add_argument("--bundle", help="Path to offline bundle .tar.gz or extracted directory")
+    p_upd.add_argument("--repo-url", help="Override Git repository or local checkout path")
+    p_upd.add_argument("--ref", help="Git branch, tag, or commit to update to")
+    p_upd.add_argument("--upgrade-embed", action="store_true", help="(with --bundle) Force upgrading managed llama-server/model")
+    p_upd.add_argument("--no-service", action="store_true", help="(with --bundle) Skip systemctl --user operations")
+    p_upd.add_argument("--dry-run", action="store_true")
+
     # uninstall
     p_un = sub.add_parser("uninstall", help="Surgically remove agent integrations and runtime")
     p_un.add_argument("--purge-data", action="store_true", help="Also delete ~/.basic-memory and data_dir")
@@ -177,10 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_un.add_argument("--no-restore-omp", action="store_true", help="Do not restore previous omp settings")
     p_un.add_argument("--dry-run", action="store_true")
 
-    # hook (internal plumbing)
-    p_hook = sub.add_parser("hook", help="Internal agent lifecycle hooks")
+    # hook (hidden internal plumbing; `help` omitted intentionally)
+    p_hook = sub.add_parser("hook")
     hook_sub = p_hook.add_subparsers(dest="hook_cmd", required=True)
-    p_hs = hook_sub.add_parser("session-start", help="Emit L0 context brief for SessionStart")
+    p_hs = hook_sub.add_parser("session-start")
     p_hs.add_argument("--harness", choices=["antigravity", "claude", "plain"], default="plain")
 
     return parser
@@ -192,16 +191,24 @@ def main(argv: list[str] | None = None) -> int:
     env = RuntimeEnv.from_system()
 
     try:
-        if args.command == "sync":
-            return _cmd_sync(args, env)
         if args.command == "status":
             return doctor.run_status(env=env, as_json=args.json)
         if args.command in ("doctor", "verify"):
-            return doctor.run_doctor(env=env, as_json=args.json)
+            return _cmd_doctor(args, env)
         if args.command == "config":
             return _cmd_config(args, env)
         if args.command == "project":
             return _cmd_project(args, env)
+        if args.command in ("update", "upgrade"):
+            return update.run_update(
+                env,
+                bundle=args.bundle,
+                repo_url=args.repo_url,
+                ref=args.ref,
+                upgrade_embed=args.upgrade_embed,
+                no_service=args.no_service,
+                dry_run=args.dry_run,
+            )
         if args.command == "uninstall":
             return uninstall.run_uninstall(
                 env=env,

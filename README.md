@@ -26,15 +26,15 @@ curl -fsSL https://<your-raw-host>/agent-brain-cli/main/install.sh | bash -s -- 
 ## 3. CLI 命令速查
 
 ```bash
-agent-brain sync                                    # 幂等收敛：初始化数据仓、配置、Basic Memory 与所有 Agent 集成
 agent-brain status                                  # 快速只读概览（<0.2s）
-agent-brain doctor                                  # 全链路体检（Embedding 维度、语义检索、Hook、软链与卫生）
+agent-brain doctor [--fix] [--reindex]              # 全链路体检；加 --fix 自动收敛/修复配置、软链与索引
 agent-brain config                                  # 打印 ~/.config/agent-brain/config.toml
 agent-brain config set storage.data_dir=~/notes/brain
-agent-brain config set embedding.model=... embedding.dimensions=768
+agent-brain config set embedding.model=... embedding.dimensions=768   # 修改后自动收敛生效（加 --no-apply 可仅保存）
 agent-brain project init [dir] [--slug <name>]      # 为 Git 或非 Git 目录绑定项目记忆
 agent-brain project list
 agent-brain project rm <slug-or-dir> [--purge]
+agent-brain update [--bundle <tar.gz>] [--repo-url <url>] [--ref <rev>]  # 在线/离线原地升级
 agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
 ```
 

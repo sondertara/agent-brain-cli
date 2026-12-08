@@ -12,7 +12,7 @@ description: Progressive L0->L1->L2 memory retrieval and writeback protocol via 
 | **User profile, preferences, project architecture, ADRs, pitfalls** | `basic-memory` (`brain` project: `global/*`, `projects/<slug>/*`) | L0 via SessionStart + semantic/hybrid MCP search on demand |
 | **One-off / rare troubleshooting runbooks** | `basic-memory` (`playbooks/<slug>.md`) | Semantic search on demand (0 baseline prompt cost) |
 | **Project-specific repeatable workflows** | `<repo>/.agents/skills/<name>/SKILL.md` | Auto-discovered inside that repo only |
-| **User-authored cross-project workflows (keep <= 30 total)** | `<data_dir>/skills/<name>/SKILL.md` | Symlinked to `~/.agents/skills/` via `agent-brain sync` |
+| **User-authored cross-project workflows (keep <= 30 total)** | `<data_dir>/skills/<name>/SKILL.md` | Symlinked to `~/.agents/skills/` via `agent-brain doctor --fix` |
 
 ## 2. Progressive Retrieval (L0 -> L1 -> L2)
 

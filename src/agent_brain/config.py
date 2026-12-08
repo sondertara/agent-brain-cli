@@ -145,7 +145,7 @@ def _toml_val(val: Any) -> str:
 def render_toml(cfg: AppConfig) -> str:
     validate_config(cfg)
     lines = [
-        "# Agent Brain configuration (managed by `agent-brain config` & `agent-brain sync`)",
+        "# Agent Brain configuration (managed by `agent-brain config` & `agent-brain doctor --fix`)",
         "",
         "[storage]",
         f"data_dir = {_toml_str(cfg.storage.data_dir)}",

@@ -29,7 +29,7 @@ Choose exactly one action:
 ## 3. Placement Routing (Prevent Global Prompt Bloat)
 
 - **Project-specific** (ties to this repo's build/test/deploy/schema): write to `<repo>/.agents/skills/<skill-name>/SKILL.md` (lazy-create only when writing the first skill). If Claude Code is used on this repo, ensure `<repo>/.claude/skills` symlinks to `../.agents/skills`.
-- **Cross-project universal** (useful across multiple repos): propose writing to `<data_dir>/skills/<skill-name>/SKILL.md` (default `~/agent-brain/skills/`) and run `agent-brain sync` after user approval.
+- **Cross-project universal** (useful across multiple repos): propose writing to `<data_dir>/skills/<skill-name>/SKILL.md` (default `~/agent-brain/skills/`) and run `agent-brain doctor --fix` after user approval.
 
 ## 4. Authoring & Approval Rules
 

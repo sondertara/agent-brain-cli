@@ -253,15 +253,28 @@ fi
 
 PKG_SRC=""
 TMP_CLONE=""
+TMP_BUILD=""
 cleanup() {
   if [[ -n "$TMP_CLONE" && -d "$TMP_CLONE" ]]; then
     rm -rf "$TMP_CLONE"
   fi
+  if [[ -n "$TMP_BUILD" && -d "$TMP_BUILD" ]]; then
+    rm -rf "$TMP_BUILD"
+  fi
 }
 trap cleanup EXIT
 
+RECORDED_REPO_URL="$REPO_URL"
 if [[ -n "$SELF_DIR" && -f "$SELF_DIR/pyproject.toml" && -d "$SELF_DIR/src/agent_brain" ]]; then
   PKG_SRC="$SELF_DIR"
+  if [[ -z "$RECORDED_REPO_URL" ]]; then
+    if command -v git >/dev/null 2>&1 && git -C "$SELF_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      RECORDED_REPO_URL="$(git -C "$SELF_DIR" remote get-url origin 2>/dev/null || true)"
+    fi
+    if [[ -z "$RECORDED_REPO_URL" ]]; then
+      RECORDED_REPO_URL="$SELF_DIR"
+    fi
+  fi
 else
   command -v git >/dev/null 2>&1 || { echo "Error: git is required for remote install." >&2; exit 1; }
   if [[ -z "$REPO_URL" ]]; then
@@ -276,6 +289,7 @@ EOF
   say "==> Cloning agent-brain-cli from $REPO_URL"
   run git clone --depth 1 "$REPO_URL" "$TMP_CLONE"
   PKG_SRC="$TMP_CLONE"
+  RECORDED_REPO_URL="$REPO_URL"
 fi
 
 export PATH="$HOME/.local/bin:$PATH"
@@ -291,10 +305,22 @@ fi
 
 say "==> Installing agent-brain + basic-memory into $VENV_DIR (Python 3.12)"
 run mkdir -p "$DATA_HOME/agent-brain" "$HOME/.local/bin"
-if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+NEED_VENV=1
+if [[ -x "$VENV_DIR/bin/python" ]] && "$VENV_DIR/bin/python" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)" >/dev/null 2>&1; then
+  NEED_VENV=0
+fi
+if ((NEED_VENV)); then
+  run rm -rf "$VENV_DIR"
   run uv venv --python 3.12 "$VENV_DIR"
 fi
-run uv pip install --python "$VENV_DIR/bin/python" --upgrade "$PKG_SRC"
+
+if ((DRY)); then
+  say "[dry-run] uv pip install --python $VENV_DIR/bin/python --upgrade --reinstall-package agent-brain $PKG_SRC"
+else
+  TMP_BUILD="$(mktemp -d /tmp/agent-brain-src.XXXXXX)"
+  tar -C "$PKG_SRC" --exclude='.git' --exclude='dist' --exclude='build' --exclude='*.egg-info' --exclude='__pycache__' --exclude='.venv' -cf - . | tar -C "$TMP_BUILD" -xf -
+  uv pip install --python "$VENV_DIR/bin/python" --upgrade --reinstall-package agent-brain "$TMP_BUILD"
+fi
 run ln -sf "$VENV_DIR/bin/agent-brain" "$CLI_BIN"
 run ln -sf "$VENV_DIR/bin/basic-memory" "$BM_BIN"
 run ln -sf "$VENV_DIR/bin/bm" "$BM_ALIAS"
@@ -327,17 +353,18 @@ BLOCK
   fi
 done
 
-SYNC_ARGS=()
-[[ -n "$DATA_DIR" ]] && SYNC_ARGS+=(--data-dir "$DATA_DIR")
-[[ -n "$EMBED_URL" ]] && SYNC_ARGS+=(--embed-url "$EMBED_URL")
-[[ -n "$EMBED_MODEL" ]] && SYNC_ARGS+=(--embed-model "$EMBED_MODEL")
-[[ -n "$EMBED_DIM" ]] && SYNC_ARGS+=(--embed-dim "$EMBED_DIM")
-[[ -n "$AGENTS" ]] && SYNC_ARGS+=(--agents "$AGENTS")
-((FALLBACK_FASTEMBED)) && SYNC_ARGS+=(--fallback-fastembed)
-((DRY)) && SYNC_ARGS+=(--dry-run)
+FIX_ARGS=(--fix --no-check)
+[[ -n "$DATA_DIR" ]] && FIX_ARGS+=(--data-dir "$DATA_DIR")
+[[ -n "$EMBED_URL" ]] && FIX_ARGS+=(--embed-url "$EMBED_URL")
+[[ -n "$EMBED_MODEL" ]] && FIX_ARGS+=(--embed-model "$EMBED_MODEL")
+[[ -n "$EMBED_DIM" ]] && FIX_ARGS+=(--embed-dim "$EMBED_DIM")
+[[ -n "$AGENTS" ]] && FIX_ARGS+=(--agents "$AGENTS")
+[[ -n "$RECORDED_REPO_URL" ]] && FIX_ARGS+=(--repo-url "$RECORDED_REPO_URL")
+((FALLBACK_FASTEMBED)) && FIX_ARGS+=(--fallback-fastembed)
+((DRY)) && FIX_ARGS+=(--dry-run)
 
 if ((DRY)) && [[ ! -x "$CLI_BIN" ]]; then
-  say "[dry-run] $CLI_BIN sync ${SYNC_ARGS[*]:-}"
+  say "[dry-run] $CLI_BIN doctor ${FIX_ARGS[*]}"
 else
-  "$CLI_BIN" sync "${SYNC_ARGS[@]}"
+  "$CLI_BIN" doctor "${FIX_ARGS[@]}"
 fi

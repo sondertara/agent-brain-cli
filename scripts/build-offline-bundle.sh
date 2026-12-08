@@ -117,6 +117,7 @@ cat > "$STAGE/install.sh" <<'INSTALL_EOF'
 #   --data-dir <dir>      Pure-text data vault path (default: ~/agent-brain)
 #   --agents <csv>        Comma-separated agents or 'auto' (default: auto)
 #   --no-embed            Skip installing llama-server + Qwen3-Embedding-0.6B
+#   --upgrade-embed       Force in-place upgrade of managed llama-server + model
 #   --no-service          Copy embed files without registering/starting systemd --user service
 #   --no-hooks            Disable SessionStart hook registration in config.toml
 #   --no-rules            Disable global rule block injection in config.toml
@@ -134,6 +135,7 @@ STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 DATA_DIR=""
 AGENTS=""
 NO_EMBED=0
+UPGRADE_EMBED=0
 NO_SERVICE=0
 NO_HOOKS=0
 NO_RULES=0
@@ -154,6 +156,7 @@ while (($#)); do
     --data-dir) DATA_DIR="${2:?missing dir}"; shift 2 ;;
     --agents) AGENTS="${2:?missing agents}"; shift 2 ;;
     --no-embed) NO_EMBED=1; shift ;;
+    --upgrade-embed) UPGRADE_EMBED=1; shift ;;
     --no-service) NO_SERVICE=1; UNINSTALL_ARGS+=("$1"); shift ;;
     --no-hooks) NO_HOOKS=1; shift ;;
     --no-rules) NO_RULES=1; shift ;;
@@ -190,11 +193,53 @@ if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 2 http://127.0.0.1:38
   EMBED_UP=1
 fi
 
+REAL_HOME="$(getent passwd "$(id -u)" | cut -d: -f6 2>/dev/null || printf '%s' "$HOME")"
+systemd_ready() {
+  (( ! NO_SERVICE )) && [[ "$HOME" == "$REAL_HOME" ]] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+}
+
+PREV_MANAGED_EMBED=0
+STATE_FILE="$STATE_HOME/agent-brain/state.json"
+PY_STATE_PROBE="$(command -v python3 || true)"
+for cand in "$DATA_HOME/agent-brain/venv/bin/python" "$DATA_HOME/agent-brain/python/cpython-3.12/bin/python3.12"; do
+  [[ -x "$cand" ]] && { PY_STATE_PROBE="$cand"; break; }
+done
+if [[ -f "$STATE_FILE" && -n "$PY_STATE_PROBE" ]]; then
+  if "$PY_STATE_PROBE" -c "import json,pathlib,sys; d=json.loads(pathlib.Path(sys.argv[1]).read_text()); sys.exit(0 if d.get('installed_embed_service') else 1)" "$STATE_FILE" 2>/dev/null; then
+    PREV_MANAGED_EMBED=1
+  fi
+fi
+
 if (( ! NO_EMBED )); then
+  NEED_EMBED_INSTALL=0
   if (( EMBED_UP )) && { [[ -x "$DATA_HOME/llama.cpp/llama-server" ]] || [[ -x "$HOME/.local/opt/llama.cpp/llama-server" ]]; }; then
-    say "==> [2/4] Existing embedding service on :38080 detected; preserving it"
+    if (( UPGRADE_EMBED )); then
+      if [[ -x "$DATA_HOME/llama.cpp/llama-server" ]] || (( PREV_MANAGED_EMBED )); then
+        NEED_EMBED_INSTALL=1
+      else
+        say "==> [2/4] External embedding service on :38080 detected; preserving untouched"
+      fi
+    elif (( PREV_MANAGED_EMBED )); then
+      if ! cmp -s "$SRC/bin/llama.cpp/llama-server" "$DATA_HOME/llama.cpp/llama-server" \
+         || ! cmp -s "$SRC/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf" "$DATA_HOME/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf" \
+         || ! cmp -s "$SRC/config/llama-embed.service" "$CONFIG_HOME/systemd/user/llama-embed.service"; then
+        say "==> [2/4] Managed embedding service update detected; upgrading in-place"
+        NEED_EMBED_INSTALL=1
+      else
+        say "==> [2/4] Managed embedding service on :38080 already up to date"
+      fi
+    else
+      say "==> [2/4] Existing external embedding service on :38080 detected; preserving it"
+    fi
   else
-    say "==> [2/4] Installing llama-server + Qwen3-Embedding-0.6B into $DATA_HOME"
+    NEED_EMBED_INSTALL=1
+  fi
+
+  if (( NEED_EMBED_INSTALL )); then
+    say "==> [2/4] Installing/upgrading llama-server + Qwen3-Embedding-0.6B into $DATA_HOME"
+    if systemd_ready; then
+      run systemctl --user stop llama-embed.service >/dev/null 2>&1 || true
+    fi
     run mkdir -p "$DATA_HOME/models" "$CONFIG_HOME/systemd/user"
     run rm -rf "$DATA_HOME/llama.cpp"
     run cp -a "$SRC/bin/llama.cpp" "$DATA_HOME/llama.cpp"
@@ -204,9 +249,10 @@ if (( ! NO_EMBED )); then
     INSTALLED_EMBED="true"
 
     if (( ! NO_SERVICE )); then
-      if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+      if systemd_ready; then
         run systemctl --user daemon-reload
-        run systemctl --user enable --now llama-embed.service
+        run systemctl --user enable llama-embed.service
+        run systemctl --user restart llama-embed.service
         if (( ! DRY )); then
           for _ in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:38080/health >/dev/null 2>&1; then
@@ -228,7 +274,7 @@ else
   say "==> [2/4] Skipping embedding install (--no-embed)"
 fi
 
-say "==> [3/4] Installing portable CPython 3.12, uv, and offline agent-brain venv"
+say "==> [3/4] Installing/upgrading portable CPython 3.12, uv, and offline agent-brain venv"
 APP_DIR="$DATA_HOME/agent-brain"
 UV_LOCAL="$APP_DIR/bin/uv"
 PY_LOCAL_DIR="$APP_DIR/python"
@@ -238,22 +284,42 @@ BM_BIN="$HOME/.local/bin/basic-memory"
 BM_ALIAS="$HOME/.local/bin/bm"
 
 run mkdir -p "$APP_DIR/bin" "$PY_LOCAL_DIR" "$HOME/.local/bin"
-run cp -a "$SRC/bin/uv" "$UV_LOCAL"
-run chmod +x "$UV_LOCAL"
 if ((DRY)); then
-  say "[dry-run] tar -xzf $SRC/python/cpython-3.12-linux-x86_64.tar.gz -C $PY_LOCAL_DIR"
+  say "[dry-run] atomic update $UV_LOCAL"
 else
-  rm -rf "$PY_LOCAL_DIR/cpython-3.12"
-  tar -xzf "$SRC/python/cpython-3.12-linux-x86_64.tar.gz" -C "$PY_LOCAL_DIR"
+  cp -a "$SRC/bin/uv" "$UV_LOCAL.tmp.$$"
+  chmod +x "$UV_LOCAL.tmp.$$"
+  mv -f "$UV_LOCAL.tmp.$$" "$UV_LOCAL"
 fi
 PY_BIN="$PY_LOCAL_DIR/cpython-3.12/bin/python3.12"
+if ((DRY)); then
+  say "[dry-run] tar -xzf $SRC/python/cpython-3.12-linux-x86_64.tar.gz -> atomic swap $PY_LOCAL_DIR/cpython-3.12"
+else
+  PY_STAGE="$PY_LOCAL_DIR/.cpython-3.12.stage.$$"
+  rm -rf "$PY_STAGE" "$PY_LOCAL_DIR/.cpython-3.12.old.$$"
+  mkdir -p "$PY_STAGE"
+  tar -xzf "$SRC/python/cpython-3.12-linux-x86_64.tar.gz" -C "$PY_STAGE"
+  if [[ -d "$PY_LOCAL_DIR/cpython-3.12" ]]; then
+    mv "$PY_LOCAL_DIR/cpython-3.12" "$PY_LOCAL_DIR/.cpython-3.12.old.$$"
+  fi
+  mv "$PY_STAGE/cpython-3.12" "$PY_LOCAL_DIR/cpython-3.12"
+  rm -rf "$PY_STAGE" "$PY_LOCAL_DIR/.cpython-3.12.old.$$"
+fi
 
 if ((DRY)); then
-  say "[dry-run] $UV_LOCAL venv + offline pip install agent-brain from $SRC/wheels"
+  say "[dry-run] $UV_LOCAL in-place upgrade or recreate $VENV_DIR from $SRC/wheels"
 else
-  rm -rf "$VENV_DIR"
-  "$UV_LOCAL" venv --no-python-downloads --python "$PY_BIN" "$VENV_DIR"
-  "$UV_LOCAL" pip install --offline --no-index --find-links "$SRC/wheels" --python "$VENV_DIR/bin/python" agent-brain
+  HOT_OK=0
+  if [[ -x "$VENV_DIR/bin/python" ]] && "$VENV_DIR/bin/python" -c "import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)" >/dev/null 2>&1; then
+    if "$UV_LOCAL" pip install --offline --no-index --find-links "$SRC/wheels" --python "$VENV_DIR/bin/python" --upgrade --reinstall-package agent-brain agent-brain; then
+      HOT_OK=1
+    fi
+  fi
+  if (( ! HOT_OK )); then
+    rm -rf "$VENV_DIR"
+    "$UV_LOCAL" venv --no-python-downloads --python "$PY_BIN" "$VENV_DIR"
+    "$UV_LOCAL" pip install --offline --no-index --find-links "$SRC/wheels" --python "$VENV_DIR/bin/python" agent-brain
+  fi
 fi
 run ln -sf "$VENV_DIR/bin/agent-brain" "$CLI_BIN"
 run ln -sf "$VENV_DIR/bin/basic-memory" "$BM_BIN"
@@ -291,17 +357,17 @@ SET_PAIRS=()
 ((NO_RULES)) && SET_PAIRS+=(agents.rules=false)
 ((KEEP_OMP_MEMORY)) && SET_PAIRS+=(agents.disable_omp_builtin_memory=false)
 if ((${#SET_PAIRS[@]})) && (( ! DRY )); then
-  "$CLI_BIN" config set "${SET_PAIRS[@]}" >/dev/null
+  "$CLI_BIN" config set --no-apply "${SET_PAIRS[@]}" >/dev/null
 fi
 
-SYNC_ARGS=(--installed-embed-service "$INSTALLED_EMBED")
-[[ -n "$DATA_DIR" ]] && SYNC_ARGS+=(--data-dir "$DATA_DIR")
-[[ -n "$AGENTS" ]] && SYNC_ARGS+=(--agents "$AGENTS")
-((DRY)) && SYNC_ARGS+=(--dry-run)
+FIX_ARGS=(--fix --no-check --installed-embed-service "$INSTALLED_EMBED")
+[[ -n "$DATA_DIR" ]] && FIX_ARGS+=(--data-dir "$DATA_DIR")
+[[ -n "$AGENTS" ]] && FIX_ARGS+=(--agents "$AGENTS")
+((DRY)) && FIX_ARGS+=(--dry-run)
 if ((DRY)) && [[ ! -x "$CLI_BIN" ]]; then
-  say "[dry-run] $CLI_BIN sync ${SYNC_ARGS[*]}"
+  say "[dry-run] $CLI_BIN doctor ${FIX_ARGS[*]}"
 else
-  "$CLI_BIN" sync "${SYNC_ARGS[@]}"
+  "$CLI_BIN" doctor "${FIX_ARGS[@]}"
 fi
 INSTALL_EOF
 chmod +x "$STAGE/install.sh"
