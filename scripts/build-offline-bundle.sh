@@ -65,13 +65,13 @@ if (( DOWNLOAD_EMBED )); then
     GH_AUTH_HEADER=(-H "Authorization: Bearer $GITHUB_TOKEN")
   fi
   if [[ "$LLAMA_TAG" == "latest" ]]; then
-    LLAMA_API="https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+    LLAMA_API="https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
   else
     LLAMA_API="https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/${LLAMA_TAG}"
   fi
   LLAMA_JSON="$WORK_DIR/llama-release.json"
   curl -fsSL --retry 3 "${GH_AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" "$LLAMA_API" -o "$LLAMA_JSON"
-  LLAMA_URL="$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); urls = [a["browser_download_url"] for a in data.get("assets", []) if a["name"].endswith("bin-ubuntu-x64.tar.gz")]; print(urls[0] if urls else "")' "$LLAMA_JSON")"
+  LLAMA_URL="$(python3 -c 'import json, sys; raw = json.load(open(sys.argv[1])); rels = raw if isinstance(raw, list) else [raw]; urls = [a["browser_download_url"] for r in rels for a in r.get("assets", []) if a["name"].startswith("llama-") and a["name"].endswith("-bin-ubuntu-x64.tar.gz")]; print(urls[0] if urls else "")' "$LLAMA_JSON")"
   [[ -n "$LLAMA_URL" ]] || { echo "Failed to resolve llama.cpp bin-ubuntu-x64.tar.gz asset URL" >&2; exit 1; }
   echo "    Downloading $LLAMA_URL"
   curl -fL --retry 5 --max-time 300 "$LLAMA_URL" -o "$WORK_DIR/llama-bin.tar.gz"
