@@ -1,0 +1,17 @@
+# Secrets & local overrides (never commit)
+.env
+.env.*
+*.key
+*.pem
+
+# Local engine caches & databases (rebuilt per host)
+.basic-memory/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Editor & OS metadata
+.DS_Store
+Thumbs.db
+.obsidian/workspace*.json

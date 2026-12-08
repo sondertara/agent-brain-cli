@@ -1,0 +1,20 @@
+[Unit]
+Description=Qwen3-Embedding-0.6B Q8_0 (llama.cpp)
+After=network.target
+
+[Service]
+Type=simple
+# T0 (2C4G): -t 2 -c 4096 | T1 (4C8G): -t 4 -c 4096 | T2 (8C16G): -t 6 -c 8192
+ExecStart=%h/.local/share/llama.cpp/llama-server \
+  -m %h/.local/share/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf \
+  --embedding --pooling last --embd-normalize 2 \
+  -c 4096 -b 1024 -ub 1024 --parallel 1 -t 2 \
+  --cache-type-k q8_0 --cache-type-v q8_0 \
+  --host 127.0.0.1 --port 38080
+Restart=on-failure
+RestartSec=3
+Nice=10
+LimitNOFILE=4096
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,47 @@
+# agent-brain-cli
+
+轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + 本地 `Qwen3-Embedding-0.6B` + 纯文本 Data Vault + `SessionStart` Hook**）。
+
+## 1. 架构特点
+
+- **代码与数据彻底分离**：
+  - 本仓库只放工具源码，安装到 `~/.local/share/agent-brain/venv` 并暴露唯一命令 `~/.local/bin/agent-brain`；
+  - 个人记忆与跨项目自定义 Skill 存在独立的纯文本数据仓 `storage.data_dir`（默认 `~/agent-brain`），可直接推私有 Git 跨设备同步，零工具脚本污染。
+- **内置元技能 vs 用户 Skill 隔离**：
+  - 5 个内置元技能释放到 `~/.local/share/agent-brain/builtin-skills/`，卸载时自动清理；
+  - `<data_dir>/skills/` 中的用户自建通用 Skill 软链至 `~/.agents/skills/` 等目录，卸载时默认**实体还原**（`materialize`）回标准目录，零数据丢失。
+- **非 Git / 中文目录 / 子目录兼容**：`agent-brain project init` 通过 `~/.local/state/agent-brain/projects.json` 做最长路径前缀绑定，不向目标项目写任何隐藏空目录。
+
+## 2. 在线一键安装与卸载（`curl | bash`）
+
+```bash
+# 一键安装
+curl -fsSL https://<your-raw-host>/agent-brain-cli/main/install.sh | bash -s -- --repo-url https://<your-git-host>/agent-brain-cli.git
+agent-brain doctor
+
+# 一键卸载（即使本地已无可执行文件也支持自包含清理）
+curl -fsSL https://<your-raw-host>/agent-brain-cli/main/install.sh | bash -s -- --uninstall
+```
+
+## 3. CLI 命令速查
+
+```bash
+agent-brain sync                                    # 幂等收敛：初始化数据仓、配置、Basic Memory 与所有 Agent 集成
+agent-brain status                                  # 快速只读概览（<0.2s）
+agent-brain doctor                                  # 全链路体检（Embedding 维度、语义检索、Hook、软链与卫生）
+agent-brain config                                  # 打印 ~/.config/agent-brain/config.toml
+agent-brain config set storage.data_dir=~/notes/brain
+agent-brain config set embedding.model=... embedding.dimensions=768
+agent-brain project init [dir] [--slug <name>]      # 为 Git 或非 Git 目录绑定项目记忆
+agent-brain project list
+agent-brain project rm <slug-or-dir> [--purge]
+agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
+```
+
+## 4. 构建离线部署包
+
+```bash
+bash scripts/build-offline-bundle.sh \
+  --embed-bundle /path/to/omp-embed-bundle-20261127.tar.gz \
+  --output /path/to/agent-brain-bundle.tar.gz
+```
