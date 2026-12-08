@@ -13,6 +13,11 @@ dependencies = [
     "basic-memory>=1.1.0,<2",
 ]
 
+[project.urls]
+Homepage = "https://github.com/sondertara/agent-brain-cli"
+Repository = "https://github.com/sondertara/agent-brain-cli"
+Issues = "https://github.com/sondertara/agent-brain-cli/issues"
+
 [project.scripts]
 agent-brain = "agent_brain.cli:main"
 

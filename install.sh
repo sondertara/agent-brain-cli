@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Agent Brain online installer & uninstaller (supports `curl -fsSL <url>/install.sh | bash` and local checkout).
 # Usage:
-#   curl -fsSL <url>/install.sh | bash -s -- --repo-url <git-repo-url> [--data-dir ~/agent-brain]
-#   curl -fsSL <url>/install.sh | bash -s -- --uninstall [--purge-data] [--remove-embed]
+#   curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash -s -- --uninstall [--purge-data] [--remove-embed]
 #   bash install.sh [options]
 #
 # Options:
@@ -27,7 +27,7 @@ DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 
-DEFAULT_REPO_URL="${AGENT_BRAIN_REPO_URL:-}"
+DEFAULT_REPO_URL="${AGENT_BRAIN_REPO_URL:-https://github.com/sondertara/agent-brain-cli.git}"
 REPO_URL="$DEFAULT_REPO_URL"
 DATA_DIR=""
 EMBED_URL=""

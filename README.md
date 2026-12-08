@@ -12,15 +12,35 @@
   - `<data_dir>/skills/` 中的用户自建通用 Skill 软链至 `~/.agents/skills/` 等目录，卸载时默认**实体还原**（`materialize`）回标准目录，零数据丢失。
 - **非 Git / 中文目录 / 子目录兼容**：`agent-brain project init` 通过 `~/.local/state/agent-brain/projects.json` 做最长路径前缀绑定，不向目标项目写任何隐藏空目录。
 
-## 2. 在线一键安装与卸载（`curl | bash`）
+## 2. 安装、升级与卸载
+
+### 在线一键安装与卸载（`curl | bash`）
 
 ```bash
-# 一键安装
-curl -fsSL https://<your-raw-host>/agent-brain-cli/main/install.sh | bash -s -- --repo-url https://<your-git-host>/agent-brain-cli.git
+# 一键安装（自动写入 ~/.config/agent-brain/config.toml 并接入所有本机 Agent）
+curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash
 agent-brain doctor
 
-# 一键卸载（即使本地已无可执行文件也支持自包含清理）
-curl -fsSL https://<your-raw-host>/agent-brain-cli/main/install.sh | bash -s -- --uninstall
+# 日常原地升级（或指定 --repo-url / --ref）
+agent-brain update
+
+# 一键卸载（即使本地已无可执行文件也支持自包含清理；用户自定义 Skill 默认实体还原）
+curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash -s -- --uninstall
+```
+
+### 内网离线部署包（GitHub Release）
+
+从 [Releases](https://github.com/sondertara/agent-brain-cli/releases/tag/v0.1.0) 下载完整离线包（含 `Qwen3-Embedding-0.6B-Q8_0.gguf`、`llama-server`、`uv`、独立 `cpython-3.12` 与 149 个 `.whl`）：
+
+```bash
+sha256sum -c agent-brain-bundle-*.tar.gz.sha256
+tar -xzf agent-brain-bundle-*.tar.gz
+cd agent-brain-bundle
+bash install.sh
+agent-brain doctor
+
+# 后续版本离线原地升级
+agent-brain update --bundle /path/to/agent-brain-bundle-*.tar.gz
 ```
 
 ## 3. CLI 命令速查

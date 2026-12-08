@@ -6,7 +6,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-EMBED_BUNDLE="/home/sondertara/local/storage/omp-embed-bundle-20261127.tar.gz"
+EMBED_BUNDLE="${AGENT_BRAIN_EMBED_BUNDLE:-$HOME/local/storage/omp-embed-bundle-20261127.tar.gz}"
 OUTPUT="$REPO_DIR/dist/agent-brain-bundle-$(date +%Y%m%d).tar.gz"
 WORK_DIR=""
 
