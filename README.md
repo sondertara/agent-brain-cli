@@ -73,10 +73,17 @@ src/agent_brain/
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
-## 5. 构建离线部署包
+## 5. 构建离线部署包（CI 自动发版 & 本地自用）
+
+- **GitHub Actions 自动构建**：推送 `v*` 标签（或在 Actions 页面手动触发 `Release Offline Bundle`），云端 Runner 会自动执行 `--download-embed` 打包、沙箱端到端 `doctor` 冒烟验证，并将离线包与 `.sha256` 发布至 GitHub Release。
+- **本地打包自用 / 内网拷贝**：
 
 ```bash
+# 使用本机已有 embed 包
 bash scripts/build-offline-bundle.sh \
   --embed-bundle /path/to/omp-embed-bundle-20261127.tar.gz \
   --output /path/to/agent-brain-bundle.tar.gz
+
+# 或在线自动拉取 llama.cpp 与 Qwen3-Embedding-0.6B-Q8_0.gguf
+bash scripts/build-offline-bundle.sh --download-embed --output /path/to/agent-brain-bundle.tar.gz
 ```

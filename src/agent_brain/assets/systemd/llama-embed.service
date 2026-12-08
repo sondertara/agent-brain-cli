@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=LD_LIBRARY_PATH=%h/.local/share/llama.cpp
 # T0 (2C4G): -t 2 -c 4096 | T1 (4C8G): -t 4 -c 4096 | T2 (8C16G): -t 6 -c 8192
 ExecStart=%h/.local/share/llama.cpp/llama-server \
   -m %h/.local/share/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf \

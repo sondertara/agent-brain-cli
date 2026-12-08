@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Build a self-contained air-gapped offline bundle for agent-brain + basic-memory + llama-server + Qwen3-Embedding.
 # Usage:
-#   bash scripts/build-offline-bundle.sh [--embed-bundle <tar.gz>] [--output <tar.gz>]
+#   bash scripts/build-offline-bundle.sh [--embed-bundle <tar.gz> | --download-embed] [--output <tar.gz>]
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 EMBED_BUNDLE="${AGENT_BRAIN_EMBED_BUNDLE:-$HOME/local/storage/omp-embed-bundle-20261127.tar.gz}"
+DOWNLOAD_EMBED=0
+LLAMA_TAG="latest"
+MODEL_URL="https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf"
 OUTPUT="$REPO_DIR/dist/agent-brain-bundle-$(date +%Y%m%d).tar.gz"
 WORK_DIR=""
 
 while (($#)); do
   case "$1" in
     --embed-bundle) EMBED_BUNDLE="${2:?missing path}"; shift 2 ;;
+    --download-embed) DOWNLOAD_EMBED=1; shift ;;
+    --llama-tag) LLAMA_TAG="${2:?missing tag}"; shift 2 ;;
+    --model-url) MODEL_URL="${2:?missing url}"; shift 2 ;;
     --output) OUTPUT="${2:?missing path}"; shift 2 ;;
     --work-dir) WORK_DIR="${2:?missing path}"; shift 2 ;;
     -h|--help) sed -n '2,4p' "$0"; exit 0 ;;
@@ -36,8 +42,55 @@ STAGE="$WORK_DIR/agent-brain-bundle"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin/llama.cpp" "$STAGE/models/qwen3-embed" "$STAGE/python" "$STAGE/wheels" "$STAGE/config"
 
-echo "==> [1/6] Staging static llama-server and Qwen3-Embedding model"
-if [[ -f "$EMBED_BUNDLE" ]]; then
+echo "==> [1/6] Staging uv binary (preferring static musl x86_64)"
+UV_STAGE_DL="$WORK_DIR/uv-musl.tar.gz"
+if command -v curl >/dev/null 2>&1 && curl -fsSL --retry 3 --max-time 60 "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz" -o "$UV_STAGE_DL"; then
+  mkdir -p "$WORK_DIR/uv-extract"
+  tar -xzf "$UV_STAGE_DL" -C "$WORK_DIR/uv-extract"
+  UV_EXTRACTED="$(find "$WORK_DIR/uv-extract" -type f -name uv | head -n1)"
+  cp -a "$UV_EXTRACTED" "$STAGE/bin/uv"
+  echo "    [ok] Bundled static musl uv: $(file "$STAGE/bin/uv")"
+else
+  echo "    [warn] Could not download musl uv; copying local $(command -v uv)"
+  cp -a "$(readlink -f "$(command -v uv)")" "$STAGE/bin/uv"
+fi
+chmod +x "$STAGE/bin/uv"
+UV_BIN="$STAGE/bin/uv"
+
+echo "==> [2/6] Staging llama-server and Qwen3-Embedding model"
+if (( DOWNLOAD_EMBED )); then
+  command -v curl >/dev/null 2>&1 || { echo "curl is required for --download-embed" >&2; exit 1; }
+  GH_AUTH_HEADER=()
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    GH_AUTH_HEADER=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  fi
+  if [[ "$LLAMA_TAG" == "latest" ]]; then
+    LLAMA_API="https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
+  else
+    LLAMA_API="https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/${LLAMA_TAG}"
+  fi
+  LLAMA_JSON="$WORK_DIR/llama-release.json"
+  curl -fsSL --retry 3 "${GH_AUTH_HEADER[@]}" -H "Accept: application/vnd.github+json" "$LLAMA_API" -o "$LLAMA_JSON"
+  LLAMA_URL="$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); urls = [a["browser_download_url"] for a in data.get("assets", []) if a["name"].endswith("bin-ubuntu-x64.tar.gz")]; print(urls[0] if urls else "")' "$LLAMA_JSON")"
+  [[ -n "$LLAMA_URL" ]] || { echo "Failed to resolve llama.cpp bin-ubuntu-x64.tar.gz asset URL" >&2; exit 1; }
+  echo "    Downloading $LLAMA_URL"
+  curl -fL --retry 5 --max-time 300 "$LLAMA_URL" -o "$WORK_DIR/llama-bin.tar.gz"
+  mkdir -p "$WORK_DIR/llama-extract"
+  tar -xzf "$WORK_DIR/llama-bin.tar.gz" -C "$WORK_DIR/llama-extract"
+  LLAMA_SERVER_SRC="$(find "$WORK_DIR/llama-extract" -type f -name 'llama-server' | head -n1)"
+  [[ -x "$LLAMA_SERVER_SRC" ]] || chmod +x "$LLAMA_SERVER_SRC"
+  LLAMA_BIN_DIR="$(dirname "$LLAMA_SERVER_SRC")"
+  shopt -s nullglob
+  SO_FILES=("$LLAMA_BIN_DIR"/*.so*)
+  shopt -u nullglob
+  if ((${#SO_FILES[@]})); then
+    cp -a "$LLAMA_SERVER_SRC" "${SO_FILES[@]}" "$STAGE/bin/llama.cpp/"
+  else
+    cp -a "$LLAMA_SERVER_SRC" "$STAGE/bin/llama.cpp/"
+  fi
+  echo "    Downloading $MODEL_URL"
+  curl -fL --retry 5 --max-time 600 "$MODEL_URL" -o "$STAGE/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
+elif [[ -f "$EMBED_BUNDLE" ]]; then
   tar -xzf "$EMBED_BUNDLE" -C "$WORK_DIR" --wildcards \
     '*/bin/llama.cpp/*' \
     '*/models/qwen3-embed/*'
@@ -52,38 +105,40 @@ fi
 chmod +x "$STAGE/bin/llama.cpp/llama-server"
 cp -a "$REPO_DIR/src/agent_brain/assets/systemd/llama-embed.service" "$STAGE/config/llama-embed.service"
 
-echo "==> [2/6] Staging uv binary (preferring static musl x86_64)"
-UV_STAGE_DL="$WORK_DIR/uv-musl.tar.gz"
-if command -v curl >/dev/null 2>&1 && curl -fsSL --retry 3 --max-time 60 "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz" -o "$UV_STAGE_DL"; then
-  mkdir -p "$WORK_DIR/uv-extract"
-  tar -xzf "$UV_STAGE_DL" -C "$WORK_DIR/uv-extract"
-  UV_EXTRACTED="$(find "$WORK_DIR/uv-extract" -type f -name uv | head -n1)"
-  cp -a "$UV_EXTRACTED" "$STAGE/bin/uv"
-  echo "    [ok] Bundled static musl uv: $(file "$STAGE/bin/uv")"
-else
-  echo "    [warn] Could not download musl uv; copying local $(command -v uv)"
-  cp -a "$(readlink -f "$(command -v uv)")" "$STAGE/bin/uv"
-fi
-chmod +x "$STAGE/bin/uv"
-
 echo "==> [3/6] Packaging standalone CPython 3.12"
-PY_312_REAL="$(readlink -f "$(ls -d "$DATA_HOME/uv/python"/cpython-3.12*-linux-x86_64-gnu | head -n1)")"
+shopt -s nullglob
+PY_312_CANDS=("$DATA_HOME/uv/python"/cpython-3.12*-linux-x86_64-gnu)
+shopt -u nullglob
+if ((${#PY_312_CANDS[@]} == 0)); then
+  export UV_PYTHON_INSTALL_DIR="$WORK_DIR/uv-python"
+  "$UV_BIN" python install 3.12
+  shopt -s nullglob
+  PY_312_CANDS=("$UV_PYTHON_INSTALL_DIR"/cpython-3.12*-linux-x86_64-gnu)
+  shopt -u nullglob
+fi
+PY_312_REAL="$(readlink -f "${PY_312_CANDS[0]}")"
 [[ -d "$PY_312_REAL" ]] || { echo "Missing uv standalone Python 3.12" >&2; exit 1; }
 tar -czf "$STAGE/python/cpython-3.12-linux-x86_64.tar.gz" -C "$(dirname "$PY_312_REAL")" --transform='s|^[^/]*|cpython-3.12|' "$(basename "$PY_312_REAL")"
 
 echo "==> [4/6] Building offline wheelhouse (agent-brain + basic-memory)"
-VENV_PY="$DATA_HOME/agent-brain/venv/bin/python"
-[[ -x "$VENV_PY" ]] || { echo "Missing $VENV_PY — install live host first." >&2; exit 1; }
-
 mkdir -p "$WORK_DIR/pkg-src"
-tar -C "$REPO_DIR" --exclude='.git' --exclude='dist' --exclude='build' --exclude='*.egg-info' --exclude='__pycache__' -cf - . | tar -C "$WORK_DIR/pkg-src" -xf -
-uvx --python 3.12 --with pip --with setuptools --with wheel python -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$WORK_DIR/pkg-src"
-uv pip freeze --python "$VENV_PY" | grep -vE '^(agent-brain==|agent-brain @)' > "$WORK_DIR/requirements.lock"
-uvx --python 3.12 --with pip python -m pip download --dest "$STAGE/wheels" -r "$WORK_DIR/requirements.lock"
+tar -C "$REPO_DIR" --exclude='.git' --exclude='dist' --exclude='build' --exclude='*.egg-info' --exclude='__pycache__' --exclude='.venv' -cf - . | tar -C "$WORK_DIR/pkg-src" -xf -
+
+RESOLVE_VENV="$WORK_DIR/resolve-venv"
+TOOL_VENV="$WORK_DIR/tool-venv"
+"$UV_BIN" venv --no-python-downloads --python "$PY_312_REAL/bin/python3.12" "$RESOLVE_VENV"
+"$UV_BIN" pip install --python "$RESOLVE_VENV/bin/python" "$WORK_DIR/pkg-src"
+"$UV_BIN" pip freeze --python "$RESOLVE_VENV/bin/python" | grep -vE '^(agent-brain==|agent-brain @)' > "$WORK_DIR/requirements.lock"
+
+"$UV_BIN" venv --no-python-downloads --seed --python "$PY_312_REAL/bin/python3.12" "$TOOL_VENV"
+"$UV_BIN" pip install --python "$TOOL_VENV/bin/python" setuptools wheel
+TOOL_PY="$TOOL_VENV/bin/python"
+"$TOOL_PY" -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$WORK_DIR/pkg-src"
+"$TOOL_PY" -m pip download --dest "$STAGE/wheels" -r "$WORK_DIR/requirements.lock"
 for sdist in "$STAGE/wheels"/*.tar.gz "$STAGE/wheels"/*.zip; do
   [[ -e "$sdist" ]] || continue
   echo "    Building wheel for sdist: $(basename "$sdist")"
-  uvx --python 3.12 --with pip --with setuptools --with wheel python -m pip wheel --no-deps --no-index --find-links "$STAGE/wheels" --wheel-dir "$STAGE/wheels" "$sdist"
+  "$TOOL_PY" -m pip wheel --no-deps --no-index --find-links "$STAGE/wheels" --wheel-dir "$STAGE/wheels" "$sdist"
   rm -f "$sdist"
 done
 WHEEL_COUNT="$(find "$STAGE/wheels" -maxdepth 1 -name '*.whl' | wc -l)"
@@ -95,6 +150,7 @@ cat > "$STAGE/run-embed.sh" <<'RUN_EMBED_EOF'
 # Foreground runner for Qwen3-Embedding-0.6B when systemd --user is unavailable.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export LD_LIBRARY_PATH="$SRC/bin/llama.cpp${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 exec "$SRC/bin/llama.cpp/llama-server" \
   -m "$SRC/models/qwen3-embed/Qwen3-Embedding-0.6B-Q8_0.gguf" \

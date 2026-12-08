@@ -1,0 +1,125 @@
+name: Release Offline Bundle
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach the offline bundle to"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-bundle:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -t . -v
+
+      - name: Determine release tag & bundle filename
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "bundle=dist/agent-brain-bundle-${TAG}-linux-x86_64.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Build air-gapped offline bundle
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash scripts/build-offline-bundle.sh \
+            --download-embed \
+            --output "${{ steps.meta.outputs.bundle }}"
+
+      - name: Smoke-test offline bundle in isolated HOME
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE_ABS="$(readlink -f "${{ steps.meta.outputs.bundle }}")"
+          WORK="$(mktemp -d)"
+          CI_HOME="$(mktemp -d)"
+          EMBED_PID=""
+          cleanup() {
+            [[ -n "$EMBED_PID" ]] && kill "$EMBED_PID" >/dev/null 2>&1 || true
+            rm -rf "$WORK" "$CI_HOME"
+          }
+          trap cleanup EXIT
+
+          tar -xzf "$BUNDLE_ABS" -C "$WORK"
+          STAGE="$WORK/agent-brain-bundle"
+          (cd "$STAGE" && sha256sum -c SHA256SUMS)
+
+          bash "$STAGE/run-embed.sh" >/tmp/llama-ci.log 2>&1 &
+          EMBED_PID=$!
+          for _ in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:38080/health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:38080/health
+
+          unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME
+          export HOME="$CI_HOME"
+          export PATH="$CI_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+          mkdir -p "$HOME/.gemini/config" "$HOME/.claude"
+
+          (cd "$STAGE" && bash install.sh --no-service)
+          "$HOME/.local/bin/agent-brain" doctor
+          (cd "$STAGE" && bash uninstall.sh --no-service)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          BUNDLE="${{ steps.meta.outputs.bundle }}"
+          SHA="${BUNDLE}.sha256"
+          NOTES_FILE="$(mktemp)"
+          sed 's/^          //' > "$NOTES_FILE" <<EOF
+          # agent-brain ${TAG}
+
+          轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + \`Qwen3-Embedding-0.6B\` + 纯文本 Data Vault + \`SessionStart\` Hook**）。
+
+          ## 在线一键安装 / 升级 / 卸载
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | bash
+          agent-brain doctor
+
+          agent-brain update
+          curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | bash -s -- --uninstall
+          \`\`\`
+
+          ## 内网离线一键部署包（GitHub Actions 自动构建）
+          \`\`\`bash
+          sha256sum -c $(basename "$SHA")
+          tar -xzf $(basename "$BUNDLE")
+          cd agent-brain-bundle && bash install.sh
+          agent-brain doctor
+          \`\`\`
+          EOF
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$BUNDLE" "$SHA" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" "$BUNDLE" "$SHA" \
+              --repo "${{ github.repository }}" \
+              --title "$TAG" \
+              --notes-file "$NOTES_FILE"
+          fi
