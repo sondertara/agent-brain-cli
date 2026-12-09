@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Build a self-contained air-gapped offline bundle for agent-brain + basic-memory + llama-server + Qwen3-Embedding.
 # Usage:
-#   bash scripts/build-offline-bundle.sh [--embed-bundle <tar.gz> | --download-embed] [--output <tar.gz>]
+#   bash scripts/build-offline-bundle.sh [--embed-bundle <tar.gz> | --download-embed] [--manylinux <major_minor>] [--output <tar.gz>]
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 EMBED_BUNDLE="${AGENT_BRAIN_EMBED_BUNDLE:-$HOME/local/storage/omp-embed-bundle-20261127.tar.gz}"
+MANYLINUX_FLOOR="${AGENT_BRAIN_MANYLINUX:-2_28}"
 DOWNLOAD_EMBED=0
 LLAMA_TAG="latest"
 MODEL_URL="https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/main/Qwen3-Embedding-0.6B-Q8_0.gguf"
@@ -17,6 +18,7 @@ while (($#)); do
   case "$1" in
     --embed-bundle) EMBED_BUNDLE="${2:?missing path}"; shift 2 ;;
     --download-embed) DOWNLOAD_EMBED=1; shift ;;
+    --manylinux) MANYLINUX_FLOOR="${2:?missing major_minor}"; shift 2 ;;
     --llama-tag) LLAMA_TAG="${2:?missing tag}"; shift 2 ;;
     --model-url) MODEL_URL="${2:?missing url}"; shift 2 ;;
     --output) OUTPUT="${2:?missing path}"; shift 2 ;;
@@ -25,6 +27,12 @@ while (($#)); do
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ ! "$MANYLINUX_FLOOR" =~ ^([0-9]+)_([0-9]+)$ ]] || [[ "${BASH_REMATCH[1]}" != "2" ]]; then
+  echo "Invalid --manylinux value '$MANYLINUX_FLOOR': expected 2_<minor> (e.g. 2_28)" >&2
+  exit 2
+fi
+MANYLINUX_MINOR="${BASH_REMATCH[2]}"
 
 cleanup() {
   if [[ -z "${KEEP_WORK:-}" && -n "${TMP_WORK:-}" && -d "$TMP_WORK" ]]; then
@@ -120,27 +128,88 @@ PY_312_REAL="$(readlink -f "${PY_312_CANDS[0]}")"
 [[ -d "$PY_312_REAL" ]] || { echo "Missing uv standalone Python 3.12" >&2; exit 1; }
 tar -czf "$STAGE/python/cpython-3.12-linux-x86_64.tar.gz" -C "$(dirname "$PY_312_REAL")" --transform='s|^[^/]*|cpython-3.12|' "$(basename "$PY_312_REAL")"
 
-echo "==> [4/6] Building offline wheelhouse (agent-brain + basic-memory)"
+echo "==> [4/6] Building offline wheelhouse (agent-brain + basic-memory, manylinux_${MANYLINUX_FLOOR})"
 mkdir -p "$WORK_DIR/pkg-src"
 tar -C "$REPO_DIR" --exclude='.git' --exclude='dist' --exclude='build' --exclude='*.egg-info' --exclude='__pycache__' --exclude='.venv' -cf - . | tar -C "$WORK_DIR/pkg-src" -xf -
 
-RESOLVE_VENV="$WORK_DIR/resolve-venv"
 TOOL_VENV="$WORK_DIR/tool-venv"
-"$UV_BIN" venv --no-python-downloads --python "$PY_312_REAL/bin/python3.12" "$RESOLVE_VENV"
-"$UV_BIN" pip install --python "$RESOLVE_VENV/bin/python" "$WORK_DIR/pkg-src"
-"$UV_BIN" pip freeze --python "$RESOLVE_VENV/bin/python" | grep -vE '^(agent-brain==|agent-brain @)' > "$WORK_DIR/requirements.lock"
-
 "$UV_BIN" venv --no-python-downloads --seed --python "$PY_312_REAL/bin/python3.12" "$TOOL_VENV"
 "$UV_BIN" pip install --python "$TOOL_VENV/bin/python" setuptools wheel
 TOOL_PY="$TOOL_VENV/bin/python"
-"$TOOL_PY" -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$WORK_DIR/pkg-src"
-"$TOOL_PY" -m pip download --dest "$STAGE/wheels" -r "$WORK_DIR/requirements.lock"
-for sdist in "$STAGE/wheels"/*.tar.gz "$STAGE/wheels"/*.zip; do
-  [[ -e "$sdist" ]] || continue
-  echo "    Building wheel for sdist: $(basename "$sdist")"
-  "$TOOL_PY" -m pip wheel --no-deps --no-index --find-links "$STAGE/wheels" --wheel-dir "$STAGE/wheels" "$sdist"
-  rm -f "$sdist"
+
+PY_312_VER="$("$PY_312_REAL/bin/python3.12" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')"
+INDEX_URL="${PIP_INDEX_URL:-}"
+if [[ -z "$INDEX_URL" ]]; then
+  INDEX_URL="$("$TOOL_PY" -m pip config get global.index-url 2>/dev/null || true)"
+fi
+UV_INDEX_FLAGS=()
+PIP_INDEX_FLAGS=()
+if [[ -n "$INDEX_URL" ]]; then
+  UV_INDEX_FLAGS=(--default-index "$INDEX_URL")
+  PIP_INDEX_FLAGS=(--index-url "$INDEX_URL")
+fi
+
+"$UV_BIN" pip compile \
+  --python-version "$PY_312_VER" \
+  --python-platform "x86_64-manylinux_${MANYLINUX_FLOOR}" \
+  --only-binary :all: \
+  "${UV_INDEX_FLAGS[@]}" \
+  "$WORK_DIR/pkg-src/pyproject.toml" \
+  -o "$WORK_DIR/requirements.lock"
+
+PIP_PLATFORM_FLAGS=()
+for ((minor = MANYLINUX_MINOR; minor >= 17; minor--)); do
+  PIP_PLATFORM_FLAGS+=(--platform "manylinux_2_${minor}_x86_64")
 done
+PIP_PLATFORM_FLAGS+=(
+  --platform "manylinux_2_12_x86_64"
+  --platform "manylinux_2_5_x86_64"
+  --platform "manylinux2014_x86_64"
+  --platform "manylinux2010_x86_64"
+  --platform "manylinux1_x86_64"
+  --platform "linux_x86_64"
+)
+
+"$TOOL_PY" -m pip wheel --no-deps --wheel-dir "$STAGE/wheels" "$WORK_DIR/pkg-src"
+"$TOOL_PY" -m pip download \
+  --no-deps \
+  --only-binary=:all: \
+  --python-version "$PY_312_VER" \
+  --implementation cp \
+  "${PIP_INDEX_FLAGS[@]}" \
+  "${PIP_PLATFORM_FLAGS[@]}" \
+  --dest "$STAGE/wheels" \
+  -r "$WORK_DIR/requirements.lock"
+
+"$PY_312_REAL/bin/python3.12" - "$STAGE/wheels" "$MANYLINUX_MINOR" <<'PY'
+import pathlib, re, sys
+
+wheels_dir = pathlib.Path(sys.argv[1])
+max_minor = int(sys.argv[2])
+bad = []
+for whl in sorted(wheels_dir.glob("*.whl")):
+    minors = [int(m.group(1)) for m in re.finditer(r"manylinux_2_(\d+)_", whl.name)]
+    if minors and min(minors) > max_minor:
+        bad.append(f"{whl.name} (min glibc 2.{min(minors)} > 2.{max_minor})")
+if bad:
+    print("ERROR: wheels exceed target manylinux floor:", *bad, sep="\n  ", file=sys.stderr)
+    sys.exit(1)
+print(f"    [ok] Verified all wheels comply with manylinux_2_{max_minor} floor")
+PY
+
+if ! "$UV_BIN" pip install --dry-run --offline --no-index \
+  --find-links "$STAGE/wheels" \
+  --python "$PY_312_REAL/bin/python3.12" \
+  --python-platform "x86_64-manylinux_${MANYLINUX_FLOOR}" \
+  agent-brain >/dev/null 2>&1; then
+  "$UV_BIN" pip compile \
+    --offline --no-index \
+    --find-links "$STAGE/wheels" \
+    --python-version 3.12 \
+    --python-platform "x86_64-manylinux_${MANYLINUX_FLOOR}" \
+    "$WORK_DIR/pkg-src/pyproject.toml" \
+    -o /dev/null
+fi
 WHEEL_COUNT="$(find "$STAGE/wheels" -maxdepth 1 -name '*.whl' | wc -l)"
 echo "    [ok] Wheelhouse ready: $WHEEL_COUNT .whl files"
 
