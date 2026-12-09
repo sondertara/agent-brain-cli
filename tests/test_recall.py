@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+import warnings
 from pathlib import Path
 
 from agent_brain import project, recall, vault
@@ -37,6 +38,68 @@ class TestRecall(unittest.TestCase):
 
             matched = recall.match_domain_files(data_dir, [ws], excluded=set())
             self.assertEqual([rel for rel, _ in matched], ["domains/frontend-svelte.md"])
+
+    def test_multi_domain_attach_supports_up_to_four_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = RuntimeEnv.for_root(root)
+            cfg = AppConfig()
+            data_dir = cfg.storage.resolved_data_dir(env)
+            vault.ensure_vault(data_dir, env)
+
+            for fname, marker in (
+                ("frontend-svelte.md", "svelte.config.js"),
+                ("go.md", "go.mod"),
+                ("python.md", "pyproject.toml"),
+            ):
+                (data_dir / "memory" / "domains" / fname).write_text(
+                    f"---\ntitle: {fname}\nmatch_files: [{marker}]\n---\n- [stack] {fname}\n",
+                    encoding="utf-8",
+                )
+
+            ws = root / "workspace" / "polyglot"
+            ws.mkdir(parents=True)
+            for marker in ("svelte.config.js", "go.mod", "pyproject.toml"):
+                (ws / marker).write_text("", encoding="utf-8")
+
+            matched = recall.match_domain_files(data_dir, [ws], excluded=set())
+            self.assertEqual(
+                [rel for rel, _ in matched],
+                ["domains/frontend-svelte.md", "domains/go.md", "domains/python.md"],
+            )
+
+    def test_routine_prompts_and_path_dirs_do_not_leak_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = RuntimeEnv.for_root(root)
+            cfg = AppConfig()
+            data_dir = cfg.storage.resolved_data_dir(env)
+            vault.ensure_vault(data_dir, env)
+
+            ws_a = root / "workspace" / "alpha"
+            ws_b = root / "workspace" / "beta"
+            ws_a.mkdir(parents=True)
+            ws_b.mkdir(parents=True)
+            project.init_project(cfg, str(ws_a), None, env=env)
+            project.init_project(cfg, str(ws_b), None, env=env)
+
+            (data_dir / "memory" / "projects" / "beta" / "pitfalls.md").write_text(
+                "# Beta\n## Observations\n- [pitfall] Beta storage server dir config tmp css html pitfall\n",
+                encoding="utf-8",
+            )
+            (data_dir / "memory" / "domains" / "web.md").write_text(
+                "# Web\n## Observations\n- [style] Prefer clean css and html templates with env config\n",
+                encoding="utf-8",
+            )
+
+            for routine in (
+                "check /home/user/local/storage/my-file-20261209.tar.gz",
+                "update model config list and env dir",
+                "clean up tmp logs and build html css",
+                "把这个模块拆成两个文件，保持职责单一",
+            ):
+                res = recall.recall_observations(routine, cwd=ws_a, allow_sync=False, env=env, cfg=cfg)
+                self.assertEqual(res.hits, [], f"unexpected hits for routine prompt {routine!r}: {res.hits}")
 
     def test_scoped_isolation_and_cross_project_rare_term_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -115,10 +178,12 @@ class TestRecall(unittest.TestCase):
             note = data_dir / "memory" / "core" / "profile.md"
             os.utime(note, ns=(old_ns + 5_000_000_000, old_ns + 5_000_000_000))
 
-            self.assertTrue(recall.maybe_trigger_background_sync(data_dir, env))
-            # Second call within 30s debounce window must not spawn again
-            self.assertFalse(recall.maybe_trigger_background_sync(data_dir, env))
-            time.sleep(0.05)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", ResourceWarning)
+                self.assertTrue(recall.maybe_trigger_background_sync(data_dir, env))
+                # Second call within 30s debounce window must not spawn again
+                self.assertFalse(recall.maybe_trigger_background_sync(data_dir, env))
+                time.sleep(0.05)
 
 
 if __name__ == "__main__":

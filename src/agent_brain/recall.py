@@ -58,76 +58,69 @@ TRIVIAL_PROMPTS = frozenset(
 
 _ASCII_STOPWORDS = frozenset(
     {
-        "home",
-        "sondertara",
-        "user",
-        "workspace",
-        "docs",
-        "reference",
-        "src",
-        "internal",
-        "cmd",
-        "main",
-        "test",
-        "tests",
-        "md",
-        "txt",
-        "json",
-        "toml",
-        "yaml",
-        "yml",
-        "the",
-        "and",
-        "for",
-        "with",
-        "this",
-        "that",
-        "from",
-        "into",
-        "file",
-        "files",
-        "code",
-        "path",
-        "paths",
-        "line",
-        "use",
-        "run",
-        "check",
-        "fix",
-        "add",
-        "update",
-        "read",
-        "write",
+        # paths / extensions / generic repo dirs
+        "home", "sondertara", "user", "users", "workspace", "docs", "doc", "reference", "src", "pkg",
+        "internal", "cmd", "main", "test", "tests", "testing", "spec", "lib", "bin", "opt", "var",
+        "tmp", "etc", "usr", "dev", "prod", "dist", "out", "build", "builds", "scripts", "script",
+        "assets", "static", "public", "web", "app", "apps", "core", "base", "common", "utils", "util",
+        "helper", "helpers", "types", "models", "model", "config", "configs", "settings", "setting",
+        "md", "txt", "json", "jsonc", "toml", "yaml", "yml", "xml", "csv", "log", "logs", "tar", "gz",
+        "zip", "tgz", "whl", "py", "go", "ts", "tsx", "js", "jsx", "mjs", "cjs", "css", "scss", "html",
+        "htm", "vue", "sql", "sh", "bash", "zsh", "env", "lock", "bak", "orig", "localhost",
+        # English function words & common dev verbs/nouns
+        "the", "and", "for", "with", "this", "that", "from", "into", "onto", "over", "under", "about",
+        "when", "where", "what", "which", "while", "after", "before", "between", "without", "within",
+        "have", "has", "had", "will", "would", "should", "could", "must", "need", "needs", "make",
+        "file", "files", "code", "path", "paths", "line", "lines", "dir", "dirs", "folder", "root",
+        "use", "used", "using", "run", "runs", "running", "check", "checks", "fix", "fixes", "fixed",
+        "add", "added", "update", "updated", "read", "write", "edit", "delete", "remove", "removed",
+        "clean", "create", "init", "list", "show", "get", "set", "put", "post", "load", "save", "open",
+        "close", "start", "stop", "reset", "retry", "sync", "async", "wait", "send", "call", "pass",
+        "fail", "error", "errors", "err", "warn", "info", "debug", "trace", "print", "parse", "format",
+        "data", "type", "name", "names", "value", "values", "item", "items", "key", "keys", "map",
+        "array", "slice", "string", "number", "bool", "boolean", "object", "struct", "class", "func",
+        "function", "method", "module", "package", "import", "export", "return", "param", "params",
+        "arg", "args", "flag", "flags", "option", "options", "default", "status", "state", "result",
+        "output", "input", "event", "events", "handler", "handle", "hook", "hooks", "plugin", "plugins",
+        "tool", "tools", "skill", "skills", "agent", "agents", "brain", "memory", "memories", "recall",
+        "note", "notes", "domain", "domains", "project", "projects", "playbook", "playbooks",
+        "pitfall", "pitfalls", "decision", "decisions", "session", "sessions", "context", "prompt",
+        "local", "remote", "global", "server", "servers", "service", "services", "client", "clients",
+        "api", "cli", "mcp", "http", "https", "url", "urls", "port", "host", "auth", "token", "cache",
+        "store", "storage", "db", "database", "table", "index", "query", "queue", "stream", "worker",
+        "thread", "lock", "mutex", "race", "time", "timeout", "timer", "limit", "count", "size",
+        "mode", "version", "release", "bundle", "install", "uninstall", "upgrade", "deploy", "git",
+        "github", "repo", "branch", "commit", "push", "pull", "merge", "diff", "patch", "true", "false",
+        "null", "none", "todo", "bug", "issue", "feature", "refactor", "style", "ui", "ux", "form",
+        "page", "view", "panel", "modal", "button", "link", "text", "icon", "font", "color", "theme",
+        "action", "actions", "adapter", "adapters", "address", "adopt", "allow", "block", "change",
+        "changes", "clear", "copy", "custom", "detail", "details", "disable", "enable", "enabled",
+        "entry", "entries", "exec", "exit", "extra", "field", "fields", "filter", "first", "force",
+        "full", "group", "header", "headers", "image", "images", "inline", "keep", "label", "last",
+        "layer", "level", "match", "message", "messages", "meta", "mount", "move", "next", "node",
+        "only", "order", "other", "owner", "part", "parts", "plain", "prefix", "prev", "probe",
+        "process", "profile", "proxy", "pure", "raw", "ready", "record", "records", "render", "reply",
+        "request", "response", "restore", "role", "route", "routes", "rule", "rules", "safe", "sample",
+        "scan", "schema", "scope", "search", "section", "select", "setup", "share", "shared", "shell",
+        "short", "single", "skip", "slug", "sort", "source", "split", "stack", "stage", "step", "steps",
+        "strip", "sub", "summary", "support", "switch", "system", "target", "targets", "task", "tasks",
+        "temp", "template", "term", "terminal", "title", "track", "tree", "trim", "turn", "turns",
+        "unit", "valid", "verify", "watch", "window", "work", "wrap", "wrapper", "zero",
     }
 )
 
 _ZH_FILLER_BIGRAMS = frozenset(
     {
-        "请评",
-        "评审",
-        "这个",
-        "方案",
-        "问题",
-        "设计",
-        "修改",
-        "帮我",
-        "一下",
-        "如何",
-        "怎么",
-        "可以",
-        "需要",
-        "应该",
-        "什么",
-        "没有",
-        "已经",
-        "一个",
-        "我们",
-        "你的",
-        "现在",
-        "看看",
-        "识别",
-        "潜在",
-        "实施",
+        "请评", "评审", "这个", "方案", "问题", "设计", "修改", "帮我", "一下", "如何", "怎么", "可以",
+        "需要", "应该", "什么", "没有", "已经", "一个", "我们", "你的", "现在", "看看", "识别", "潜在",
+        "实施", "确认", "检查", "这里", "那个", "为什么", "因为", "如果", "或者", "以及", "顺便", "删掉",
+        "没用", "局部", "变量", "函数", "方法", "模块", "文件", "目录", "代码", "逻辑", "接口", "参数",
+        "返回", "状态", "错误", "处理", "增加", "添加", "删除", "更新", "重命", "命名", "拆成", "两个",
+        "保持", "保留", "职责", "单一", "最佳", "这套", "玩法", "是否", "希望", "出现", "达到", "目标",
+        "反而", "带来", "负担", "情况", "优化", "重构", "调整", "修复", "排查", "原因", "报错", "异常",
+        "日志", "打印", "超时", "重试", "配置", "设置", "启动", "停止", "运行", "执行", "调用", "读取",
+        "写入", "读写", "单元", "测试", "一组", "并发", "列表", "字段", "类型", "结构", "对象", "实现",
+        "支持", "使用", "通过", "进行", "当前", "直接", "默认", "自动", "手动", "所有", "全部", "部分",
     }
 )
 
@@ -135,10 +128,18 @@ _OBS_LINE_RE = re.compile(r"^\s*-\s*\[([^\]]+)\]\s*(.+?)\s*$")
 _ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9]|[A-Za-z0-9]{2,}")
 _HAN_RUN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 _PUNCT_STRIP_RE = re.compile(r"^[\s.,!?;:，。！？；：'\"`]+|[\s.,!?;:，。！？；：'\"`]+$")
+_PATH_SPAN_RE = re.compile(r"(?:~|/|\./|\.\./)[A-Za-z0-9._/-]+")
+_UNIT_NUM_RE = re.compile(r"^\d+(?:[._-]\d+)*(?:ms|s|m|h|d|b|kb|mb|gb|tb|px|rem|em|vh|vw|x\d+)?$")
+_DATE_STAMP_RE = re.compile(r"20\d{6}")
+_PATH_EXTS = (
+    ".tar.gz", ".tar.xz", ".tar.zst", ".tgz", ".zip", ".whl", ".md",
+    ".json", ".jsonc", ".toml", ".yaml", ".yml", ".go", ".py", ".ts", ".js",
+)
 
-MAX_DOMAIN_ATTACH = 2
+MAX_DOMAIN_ATTACH = 4
 MAX_RECALL_CHARS = 1400
 MAX_CROSS_PROJECT_HITS = 2
+SCORE_DROPOFF_MAX = 0.16
 
 
 @dataclass(frozen=True)
@@ -566,19 +567,67 @@ def _load_db_observations_and_vectors(
         conn.close()
 
 
-def _extract_ascii_tokens(text: str, *, exclude: set[str] | None = None) -> set[str]:
+def _strip_path_dirs(text: str) -> str:
+    """Replace path-like spans with their bare basename so parent dirs (e.g. `storage`) do not leak."""
+    def _repl(m: re.Match[str]) -> str:
+        raw = m.group(0).rstrip("/")
+        if raw.startswith("--"):
+            return raw
+        base = raw.rsplit("/", 1)[-1]
+        low = base.lower()
+        for ext in _PATH_EXTS:
+            if low.endswith(ext):
+                base = base[: -len(ext)]
+                break
+        return f" {base} "
+
+    return _PATH_SPAN_RE.sub(_repl, text)
+
+
+def _is_tech_entity(tok: str) -> bool:
+    if tok in _ASCII_STOPWORDS or len(tok) < 3 or _UNIT_NUM_RE.match(tok):
+        return False
+    if sum(1 for c in tok if "a" <= c <= "z") < 2:
+        return False
+    parts = [p for p in re.split(r"[-_.]+", tok) if p]
+    return any(
+        p not in _ASCII_STOPWORDS and not _UNIT_NUM_RE.match(p) and not _DATE_STAMP_RE.fullmatch(p)
+        for p in parts
+    )
+
+
+def _extract_ascii_tokens(text: str, *, exclude: set[str] | None = None) -> tuple[set[str], set[str]]:
+    """Return `(normal_tokens, tech_entities)` after stripping directory prefixes and boilerplate."""
     excl = exclude or set()
-    tokens: set[str] = set()
-    for raw in _ASCII_TOKEN_RE.findall(text.lower()):
+    cleaned_text = _strip_path_dirs(text.lower())
+    normal: set[str] = set()
+    tech: set[str] = set()
+    for raw in _ASCII_TOKEN_RE.findall(cleaned_text):
         cleaned = raw.strip("._-")
-        if len(cleaned) < 2 or cleaned in _ASCII_STOPWORDS or cleaned in excl or cleaned.isdigit():
+        if (
+            len(cleaned) < 2
+            or cleaned in _ASCII_STOPWORDS
+            or cleaned in excl
+            or cleaned.isdigit()
+            or _DATE_STAMP_RE.fullmatch(cleaned)
+        ):
             continue
-        tokens.add(cleaned)
+        normal.add(cleaned)
+        if _is_tech_entity(cleaned):
+            tech.add(cleaned)
         if "-" in cleaned or "_" in cleaned:
             for part in re.split(r"[-_]+", cleaned):
-                if len(part) >= 3 and part not in _ASCII_STOPWORDS and part not in excl and not part.isdigit():
-                    tokens.add(part)
-    return tokens
+                if (
+                    len(part) >= 3
+                    and part not in _ASCII_STOPWORDS
+                    and part not in excl
+                    and not part.isdigit()
+                    and not _DATE_STAMP_RE.fullmatch(part)
+                ):
+                    normal.add(part)
+                    if len(part) >= 4 and _is_tech_entity(part):
+                        tech.add(part)
+    return normal, tech
 
 
 def _extract_zh_bigrams(text: str) -> set[str]:
@@ -609,7 +658,7 @@ def recall_observations(
     workspace_paths: list[str] | None = None,
     exclude_files: set[str] | None = None,
     exclude_ids: set[str] | None = None,
-    limit: int = 5,
+    limit: int = 3,
     allow_sync: bool = True,
     env: RuntimeEnv | None = None,
     cfg: AppConfig | None = None,
@@ -652,26 +701,26 @@ def recall_observations(
             skipped_reason="no_observations",
         )
 
-    slug_tokens = _extract_ascii_tokens(current_project) if current_project else set()
-    q_ascii = _extract_ascii_tokens(query, exclude=slug_tokens)
+    slug_tokens = _extract_ascii_tokens(current_project)[0] if current_project else set()
+    q_ascii, q_tech = _extract_ascii_tokens(query, exclude=slug_tokens)
     q_zh = _extract_zh_bigrams(query)
 
-    # Precompute document frequencies on observations for IDF and rare-term detection.
+    # Precompute document frequencies on title + observation content for IDF and rare-term detection.
     ascii_df: Counter[str] = Counter()
     zh_df: Counter[str] = Counter()
-    obs_tokens: list[tuple[set[str], set[str]]] = []
+    obs_tokens: list[tuple[set[str], set[str], set[str]]] = []
     for rec in records:
-        text = f"{rec.file_path} {rec.category} {rec.content}"
-        a_set = _extract_ascii_tokens(text, exclude=slug_tokens)
+        text = f"{rec.title} {rec.content}".strip()
+        a_set, t_set = _extract_ascii_tokens(text, exclude=slug_tokens)
         z_set = _extract_zh_bigrams(rec.content)
-        obs_tokens.append((a_set, z_set))
+        obs_tokens.append((a_set, t_set, z_set))
         for tok in a_set:
             ascii_df[tok] += 1
         for bg in z_set:
             zh_df[bg] += 1
 
     n_docs = len(records)
-    rare_query_terms = {tok for tok in q_ascii if len(tok) >= 3 and 0 < ascii_df[tok] <= 5}
+    rare_query_terms = {tok for tok in q_tech if 0 < ascii_df[tok] <= 6}
 
     excl_files = exclude_files or set()
     excl_ids = exclude_ids or set()
@@ -679,8 +728,9 @@ def recall_observations(
     passed_hits: list[RecallHit] = []
     filtered_out: list[dict[str, object]] = []
     considered = 0
+    zh_damp = math.sqrt(6.0 / len(q_zh)) if len(q_zh) > 6 else 1.0
 
-    for rec, (a_set, z_set) in zip(records, obs_tokens):
+    for rec, (a_set, t_set, z_set) in zip(records, obs_tokens):
         if rec.file_path in excl_files or rec.obs_id in excl_ids:
             continue
         considered += 1
@@ -688,17 +738,19 @@ def recall_observations(
 
         matched_ascii = sorted(q_ascii & a_set)
         matched_zh = sorted(q_zh & z_set)
-        rare_hits = sorted(rare_query_terms & a_set)
+        rare_hits = sorted(rare_query_terms & t_set)
 
-        lex_score = 0.0
+        lex_ascii = 0.0
         for tok in matched_ascii:
             df = ascii_df[tok]
             idf = math.log((n_docs + 1.0) / (df + 0.5))
-            lex_score += max(0.2, idf) * (1.8 if len(tok) >= 4 else 1.1)
+            lex_ascii += max(0.2, idf) * (1.8 if len(tok) >= 4 else 1.1)
+        lex_zh = 0.0
         for bg in matched_zh:
             df = zh_df[bg]
             idf = math.log((n_docs + 1.0) / (df + 0.5))
-            lex_score += max(0.1, idf) * 0.6
+            lex_zh += max(0.1, idf) * 0.55
+        lex_score = lex_ascii + lex_zh * zh_damp
 
         cos = cos_by_obs.get(rec.db_obs_id, 0.0) if rec.db_obs_id is not None else 0.0
 
@@ -706,34 +758,30 @@ def recall_observations(
         reason = ""
         scope_boost = 0.0
         if scope_kind == "global":
-            if used_vector and cos >= 0.54:
+            if used_vector and cos >= 0.55:
                 ok, reason = True, "vector_high"
-            elif used_vector and lex_score >= 1.5 and cos >= 0.44:
+            elif used_vector and cos >= 0.48 and (lex_ascii >= 2.2 or lex_score >= 3.2):
                 ok, reason = True, "hybrid_match"
-            elif rare_hits and (not used_vector or cos >= 0.35):
+            elif rare_hits and (not used_vector or cos >= 0.42):
                 ok, reason = True, f"rare_term({','.join(rare_hits)})"
-            elif lex_score >= 3.2 and (not used_vector or cos >= 0.33):
-                ok, reason = True, "lexical_strong"
-            elif not used_vector and lex_score >= 2.0:
+            elif not used_vector and (lex_ascii >= 2.5 or lex_score >= 4.0):
                 ok, reason = True, "lexical_fallback"
         elif scope_kind == "active_project":
             scope_boost = 0.04
-            if used_vector and cos >= 0.50:
+            if used_vector and cos >= 0.53:
                 ok, reason = True, "project_vector"
-            elif used_vector and lex_score >= 1.2 and cos >= 0.40:
+            elif used_vector and cos >= 0.46 and (lex_ascii >= 2.0 or lex_score >= 2.8):
                 ok, reason = True, "project_hybrid"
-            elif rare_hits and (not used_vector or cos >= 0.34):
+            elif rare_hits and (not used_vector or cos >= 0.40):
                 ok, reason = True, f"project_rare({','.join(rare_hits)})"
-            elif lex_score >= 2.4 and (not used_vector or cos >= 0.32):
-                ok, reason = True, "project_lexical"
-            elif not used_vector and lex_score >= 1.8:
+            elif not used_vector and (lex_ascii >= 2.2 or lex_score >= 3.4):
                 ok, reason = True, "project_lexical_fallback"
         else:
             # Strict cross-project gate: requires rare technical entity + strong vector or lexical corroboration.
-            if rare_hits and ((used_vector and cos >= 0.37) or (not used_vector and lex_score >= 3.0)):
+            if rare_hits and ((used_vector and cos >= 0.44) or (not used_vector and lex_ascii >= 1.8)):
                 ok, reason = True, f"cross_project_rare({','.join(rare_hits)})"
 
-        total_score = cos + min(lex_score * 0.05, 0.35) + scope_boost
+        total_score = cos + min(lex_score * 0.04, 0.28) + scope_boost
         if ok:
             passed_hits.append(
                 RecallHit(
@@ -749,7 +797,7 @@ def recall_observations(
                     reason=reason,
                 )
             )
-        elif cos >= 0.38 or lex_score >= 2.0:
+        elif cos >= 0.42 or lex_score >= 2.2:
             filtered_out.append(
                 {
                     "file_path": rec.file_path,
@@ -766,10 +814,12 @@ def recall_observations(
     selected: list[RecallHit] = []
     cross_count = 0
     used_chars = 0
+    top_score = passed_hits[0].score if passed_hits else 0.0
     for hit in passed_hits:
-        if hit.scope.startswith("cross-project:"):
-            if cross_count >= MAX_CROSS_PROJECT_HITS:
-                continue
+        if selected and (top_score - hit.score > SCORE_DROPOFF_MAX) and hit.cosine < 0.56:
+            continue
+        if hit.scope.startswith("cross-project:") and cross_count >= MAX_CROSS_PROJECT_HITS:
+            continue
         line_cost = len(hit.scope) + len(hit.file_path) + len(hit.category) + len(hit.content) + 16
         if selected and (used_chars + line_cost > MAX_RECALL_CHARS):
             continue

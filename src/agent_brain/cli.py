@@ -211,7 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec = sub.add_parser("recall", help="Test or invoke scoped observation-level hybrid recall")
     p_rec.add_argument("query", help="Natural language task, error, or keywords to recall against")
     p_rec.add_argument("--cwd", help="Workspace directory path for scoped project/domain matching")
-    p_rec.add_argument("--limit", type=int, default=5, help="Max recalled observations (default: 5)")
+    p_rec.add_argument("--limit", type=int, default=3, help="Max recalled observations (default: 3)")
     p_rec.add_argument("--json", action="store_true", help="Output structured JSON")
     p_rec.add_argument("--explain", action="store_true", help="Print score breakdown and filtered candidates")
     p_rec.add_argument("--no-sync", action="store_true", help="Skip background mtime reindex check")

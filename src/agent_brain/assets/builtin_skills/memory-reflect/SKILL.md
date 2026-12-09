@@ -13,7 +13,7 @@ description: End-of-milestone or explicit review workflow to extract durable use
 ## 2. Filter for Durability
 
 Keep only facts that will still matter in future sessions and cannot be trivially derived from reading the repository:
-- **Core (`core/profile.md`)**: universal workstation/OS facts (strictly <= 8 lines).
+- **Core (`core/profile.md`)**: universal workstation/OS facts and cross-task preferences (~15-20 observations / <= 2000 chars).
 - **Domains (`domains/<domain>.md`)**: language/stack/packaging/desktop preferences and rules.
 - **Project (`projects/<slug>/{decisions,pitfalls}.md`)**: non-obvious trade-offs (with *why*), runtime deployment topology (`systemd` port/service conflicts), and hard-won build/test/runtime gotchas.
 - **Playbook (`playbooks/<slug>.md`)**: multi-step diagnostics that worked after trial and error.

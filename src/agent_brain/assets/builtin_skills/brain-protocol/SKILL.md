@@ -9,7 +9,7 @@ description: Writeback and boundary routing protocol for Basic Memory (`brain` p
 
 | What | Where | How it loads |
 | :--- | :--- | :--- |
-| **Core machine baseline (<= 8 lines)** | `core/profile.md` | SessionStart workspace baseline (always) |
+| **Core machine & universal preferences (<= ~2000 chars)** | `core/profile.md` | SessionStart workspace baseline (always) |
 | **Domain preferences & tech stack habits** | `domains/<domain>.md` (`match_files:` for workspace auto-attach) | SessionStart (when matched) + per-turn scoped hybrid recall |
 | **Project-specific non-obvious pitfalls & ADRs** | `projects/<slug>/{pitfalls,decisions}.md` | Isolated per workspace; `pitfalls.md` at SessionStart, `decisions.md` via per-turn recall / `read_file` |
 | **Cross-project deep runbooks** | `playbooks/<slug>.md` | Scoped hybrid recall / `bm_search` on demand (0 baseline cost) |

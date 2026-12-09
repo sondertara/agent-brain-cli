@@ -21,9 +21,9 @@ from .recall import (
     strip_relations_section,
 )
 
-MAX_CORE_CHARS = 800
-MAX_DOMAIN_CHARS = 1000
-MAX_PROJECT_PITFALLS_CHARS = 1400
+MAX_CORE_CHARS = 2000
+MAX_DOMAIN_CHARS = 1800
+MAX_PROJECT_PITFALLS_CHARS = 2800
 _OBS_LINE_RE = re.compile(r"^\s*-\s*\[([^\]]+)\]\s*(.+?)\s*$")
 _SESSION_TTL_SECONDS = 7 * 86400
 
@@ -219,7 +219,7 @@ def build_prompt_recall_brief(payload: dict, env: RuntimeEnv | None = None) -> s
         workspace_paths=ws_list,
         exclude_files=seen_files,
         exclude_ids=seen_obs_ids,
-        limit=5,
+        limit=3,
         env=runtime,
         cfg=cfg,
     )

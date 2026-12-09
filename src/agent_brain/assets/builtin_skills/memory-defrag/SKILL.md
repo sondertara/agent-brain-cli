@@ -7,7 +7,7 @@ description: Periodic maintenance skill for Basic Memory (`<data_dir>/memory/`) 
 
 ## 1. Audit & Triage
 
-1. Check `core/profile.md` (must remain <= 8 lines / ~800 chars), `domains/*.md`, and `projects/*/pitfalls.md` sizes.
+1. Check `core/profile.md` (universal cross-task baseline/preferences, ~2000 chars budget), `domains/*.md` (~1800 chars), and `projects/*/pitfalls.md` (~2800 chars) sizes.
 2. Run `agent-brain status` / `basic-memory status --project brain` to review note counts and flag repo-derivable summaries or stale contradictions.
 
 ## 2. Cleanup Operations
