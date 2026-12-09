@@ -14,6 +14,7 @@ from .claude import ClaudeAdapter
 from .codex import CodexAdapter
 from .cursor import CursorAdapter
 from .omp import OmpAdapter
+from .opencode import OpenCodeAdapter
 from .skills import SkillManager
 
 
@@ -23,6 +24,7 @@ ADAPTER_REGISTRY: dict[str, AgentAdapter] = {
     "cursor": CursorAdapter(),
     "omp": OmpAdapter(),
     "codex": CodexAdapter(),
+    "opencode": OpenCodeAdapter(),
 }
 
 

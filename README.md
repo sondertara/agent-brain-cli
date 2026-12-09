@@ -1,6 +1,6 @@
 # agent-brain-cli
 
-轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + 本地 `Qwen3-Embedding-0.6B` + 纯文本 Data Vault + `SessionStart` Hook**）。
+轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + 本地 `Qwen3-Embedding-0.6B` + 纯文本 Data Vault + 两阶段作用域混合召回 Hook**）。
 
 ## 1. 架构特点
 
@@ -54,6 +54,7 @@ agent-brain config set embedding.model=... embedding.dimensions=768   # 修改�
 agent-brain project init [dir] [--slug <name>]      # 为 Git 或非 Git 目录绑定项目记忆
 agent-brain project list
 agent-brain project rm <slug-or-dir> [--purge]
+agent-brain recall "<query>" [--cwd <dir>] [--explain] # 按作用域与混合检索测试/召回观察条目
 agent-brain update [--bundle <tar.gz>] [--repo-url <url>] [--ref <rev>]  # 在线/离线原地升级
 agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
 ```
@@ -64,8 +65,10 @@ agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
 src/agent_brain/
 ├── core/          # RuntimeEnv 依赖注入上下文与 FilePatcher 原子修补器
 ├── backends/      # BasicMemoryClient 外部网关与 Embedding 探活
-├── integrations/  # 5 宿主 Adapter (Antigravity/Claude/Cursor/OMP/Codex) + SkillManager
-└── assets/        # builtin_skills / rules / systemd / vault_skeleton
+├── recall.py      # 作用域过滤 + 向量/词法混合召回 + 后台脏索引同步
+├── hook.py        # 两阶段 Hook：SessionStart 基线 + 首轮提问增量召回
+├── integrations/  # 6 宿主 Adapter (Antigravity/Claude/Cursor/OMP/Codex/OpenCode v1 & v2) + SkillManager
+└── assets/        # builtin_skills / plugins / project_templates / rules / systemd / vault_skeleton
 ```
 
 ```bash

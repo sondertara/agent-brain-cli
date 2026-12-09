@@ -6,8 +6,9 @@ import argparse
 import json
 import subprocess
 import sys
+from pathlib import Path
 
-from . import __version__, doctor, hook, project, reconcile, uninstall, update
+from . import __version__, doctor, hook, project, recall, reconcile, uninstall, update
 from .config import load_config, render_toml, save_config, set_config_values
 from .core.env import RuntimeEnv
 
@@ -93,7 +94,7 @@ def _cmd_project(args: argparse.Namespace, env: RuntimeEnv) -> int:
             print("No projects registered yet.")
             return 0
         for row in rows:
-            status = "ready" if row["has_memory"] else "missing-index"
+            status = "ready" if row["has_memory"] else "empty"
             bps = ", ".join(row["bound_paths"]) or "(unbound)"
             print(f"{row['slug']} [{status}] -> {bps}")
         return 0
@@ -101,6 +102,54 @@ def _cmd_project(args: argparse.Namespace, env: RuntimeEnv) -> int:
         project.remove_project(cfg, args.target, env=env, purge=args.purge, dry_run=args.dry_run)
         return 0
     raise ValueError(f"Unknown project subcommand: {args.project_cmd}")
+
+
+def _cmd_recall(args: argparse.Namespace, env: RuntimeEnv) -> int:
+    cfg = load_config(env=env)
+    data_dir = cfg.storage.resolved_data_dir(env)
+    cwd = env.expand_path(args.cwd) if args.cwd else env.home.joinpath(".").resolve()
+    if not args.cwd:
+        cwd = Path.cwd()
+    res = recall.recall_observations(
+        args.query,
+        cwd=cwd,
+        workspace_paths=[str(cwd)],
+        limit=args.limit,
+        allow_sync=not args.no_sync,
+        env=env,
+        cfg=cfg,
+    )
+    if args.json:
+        out = {
+            "elapsed_ms": round(res.elapsed_ms, 2),
+            "used_vector": res.used_vector,
+            "current_project": res.current_project,
+            "sync_triggered": res.sync_triggered,
+            "skipped_reason": res.skipped_reason,
+            "candidates_considered": res.candidates_considered,
+            "hits": [h.to_dict() for h in res.hits],
+            "filtered_out": res.filtered_out if args.explain else [],
+        }
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+
+    mode = "hybrid vector+lexical" if res.used_vector else "lexical fallback"
+    print(f"[recall] project={res.current_project or '-'} | mode={mode} | {res.elapsed_ms:.1f}ms | hits={len(res.hits)}")
+    if res.skipped_reason:
+        print(f"Skipped: {res.skipped_reason}")
+        return 0
+    if res.hits:
+        print()
+        print(recall.format_recall_block(res, data_dir))
+    else:
+        print("No observations passed the scoped confidence threshold.")
+    if args.explain:
+        print("\n--- Score Breakdown ---")
+        for h in res.hits:
+            print(f"  PASS score={h.score:.3f} cos={h.cosine:.3f} lex={h.lex_score:.2f} [{h.reason}] {h.file_path} :: {h.content[:90]}")
+        for f in res.filtered_out:
+            print(f"  DROP cos={f['cosine']} lex={f['lex_score']} rare={f['rare_terms']} {f['file_path']} :: {f['preview']}")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -155,8 +204,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_proj_rm = proj_sub.add_parser("rm", help="Unbind a project path or slug (use --purge to delete memory files)")
     p_proj_rm.add_argument("target", help="Project slug or directory path")
-    p_proj_rm.add_argument("--purge", action="store_true", help="Also delete memory/projects/<slug>/ and global pointer")
+    p_proj_rm.add_argument("--purge", action="store_true", help="Also delete memory/projects/<slug>/")
     p_proj_rm.add_argument("--dry-run", action="store_true")
+
+    # recall
+    p_rec = sub.add_parser("recall", help="Test or invoke scoped observation-level hybrid recall")
+    p_rec.add_argument("query", help="Natural language task, error, or keywords to recall against")
+    p_rec.add_argument("--cwd", help="Workspace directory path for scoped project/domain matching")
+    p_rec.add_argument("--limit", type=int, default=5, help="Max recalled observations (default: 5)")
+    p_rec.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_rec.add_argument("--explain", action="store_true", help="Print score breakdown and filtered candidates")
+    p_rec.add_argument("--no-sync", action="store_true", help="Skip background mtime reindex check")
 
     # update (alias: upgrade)
     p_upd = sub.add_parser("update", aliases=["upgrade"], help="In-place upgrade via online Git repository or offline bundle")
@@ -180,7 +238,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_hook = sub.add_parser("hook")
     hook_sub = p_hook.add_subparsers(dest="hook_cmd", required=True)
     p_hs = hook_sub.add_parser("session-start")
-    p_hs.add_argument("--harness", choices=["antigravity", "claude", "plain"], default="plain")
+    p_hs.add_argument("--harness", choices=["antigravity", "claude", "cursor", "plain"], default="plain")
+    p_hp = hook_sub.add_parser("prompt-submit")
+    p_hp.add_argument("--harness", choices=["antigravity", "claude", "plain"], default="plain")
 
     return parser
 
@@ -199,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_config(args, env)
         if args.command == "project":
             return _cmd_project(args, env)
+        if args.command == "recall":
+            return _cmd_recall(args, env)
         if args.command in ("update", "upgrade"):
             return update.run_update(
                 env,
@@ -221,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "hook" and args.hook_cmd == "session-start":
             return hook.run_session_start(args.harness, env=env)
+        if args.command == "hook" and args.hook_cmd == "prompt-submit":
+            return hook.run_prompt_submit(args.harness, env=env)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

@@ -92,21 +92,19 @@ def _walk_up_for_markers(start: Path, markers: tuple[str, ...], excluded: set[Pa
         cur = cur.parent
 
 
-def _lookup_existing_project_index(projects_dir: Path, slug: str) -> tuple[str, Path] | None:
+def _lookup_existing_project_dir(projects_dir: Path, slug: str) -> tuple[str, Path] | None:
     if not projects_dir.is_dir():
         return None
-    direct = projects_dir / slug / "index.md"
-    if direct.is_file():
+    direct = projects_dir / slug
+    if direct.is_dir() and not direct.name.startswith("_") and any(direct.glob("*.md")):
         return slug, direct
     target_lower = slug.lower()
     try:
         for entry in sorted(projects_dir.iterdir()):
             if not entry.is_dir() or entry.name.startswith("_"):
                 continue
-            if entry.name.lower() == target_lower:
-                idx = entry / "index.md"
-                if idx.is_file():
-                    return entry.name, idx
+            if entry.name.lower() == target_lower and any(entry.glob("*.md")):
+                return entry.name, entry
     except OSError:
         return None
     return None
@@ -119,7 +117,7 @@ def resolve_project(
     *,
     env: RuntimeEnv | None = None,
 ) -> tuple[str, Path] | None:
-    """Resolve active project index using 4-tier fallback without requiring Git."""
+    """Resolve active project directory using 4-tier fallback without requiring Git."""
     runtime = env or RuntimeEnv.from_system()
     excluded = excluded_roots(runtime)
     mapping = load_projects_map(runtime)
@@ -137,7 +135,7 @@ def resolve_project(
         bound = _match_bound_project(st, mapping)
         if bound is not None:
             slug, _ = bound
-            found = _lookup_existing_project_index(projects_dir, slug)
+            found = _lookup_existing_project_dir(projects_dir, slug)
             if found is not None:
                 return found
 
@@ -146,7 +144,7 @@ def resolve_project(
         root = _walk_up_for_markers(st, AGENT_MARKERS, excluded)
         if root is not None:
             try:
-                found = _lookup_existing_project_index(projects_dir, sanitize_slug(root.name))
+                found = _lookup_existing_project_dir(projects_dir, sanitize_slug(root.name))
                 if found is not None:
                     return found
             except ValueError:
@@ -157,7 +155,7 @@ def resolve_project(
         root = _walk_up_for_markers(st, VCS_MARKERS, excluded)
         if root is not None:
             try:
-                found = _lookup_existing_project_index(projects_dir, sanitize_slug(root.name))
+                found = _lookup_existing_project_dir(projects_dir, sanitize_slug(root.name))
                 if found is not None:
                     return found
             except ValueError:
@@ -172,7 +170,7 @@ def resolve_project(
         if resolved in excluded:
             continue
         try:
-            found = _lookup_existing_project_index(projects_dir, sanitize_slug(resolved.name))
+            found = _lookup_existing_project_dir(projects_dir, sanitize_slug(resolved.name))
             if found is not None:
                 return found
         except ValueError:
@@ -213,8 +211,7 @@ def init_project(
     slug = sanitize_slug(slug_override or root_dir.name)
     data_dir = cfg.storage.resolved_data_dir(runtime)
     proj_mem_dir = data_dir / "memory" / "projects" / slug
-    template_dir = runtime.assets_dir / "vault_skeleton" / "memory" / "projects" / "_template"
-    global_index = data_dir / "memory" / "global" / "index.md"
+    template_dir = runtime.assets_dir / "project_templates"
 
     if proj_mem_dir.exists():
         print(f"Project memory already exists: {proj_mem_dir}")
@@ -224,21 +221,7 @@ def init_project(
             proj_mem_dir.mkdir(parents=True, exist_ok=True)
             for tmpl in sorted(template_dir.glob("*.md")):
                 text = tmpl.read_text(encoding="utf-8").replace("<Project Name>", slug)
-                if tmpl.name == "index.md":
-                    text = text.replace(
-                        "**仓库路径 / 技术栈**：待补充",
-                        f"**仓库路径 / 技术栈**：`{root_dir}`",
-                    )
                 write_text_atomic(proj_mem_dir / tmpl.name, text)
-
-    pointer = f"- [[projects/{slug}/index]] — `{root_dir}`"
-    if global_index.is_file():
-        gi_text = global_index.read_text(encoding="utf-8")
-        if f"projects/{slug}/index" not in gi_text:
-            print(f"Registering pointer in {global_index}")
-            if not dry_run:
-                sep = "" if gi_text.endswith("\n") else "\n"
-                write_text_atomic(global_index, f"{gi_text}{sep}{pointer}\n")
 
     mapping = load_projects_map(runtime)
     mapping[str(root_dir)] = slug
@@ -275,7 +258,7 @@ def list_projects(cfg: AppConfig, *, env: RuntimeEnv | None = None) -> list[dict
         rows.append(
             {
                 "slug": slug,
-                "has_memory": (mem_dir / "index.md").is_file(),
+                "has_memory": mem_dir.is_dir() and any(mem_dir.glob("*.md")),
                 "bound_paths": sorted(paths_by_slug.get(slug, [])),
             }
         )
@@ -323,19 +306,11 @@ def remove_project(
 
     if purge:
         data_dir = cfg.storage.resolved_data_dir(runtime)
-        global_index = data_dir / "memory" / "global" / "index.md"
         for slug in sorted(affected_slugs):
-            if slug == "_template":
+            if slug.startswith("_"):
                 continue
             proj_mem_dir = data_dir / "memory" / "projects" / slug
             if proj_mem_dir.is_dir():
                 if not dry_run:
                     shutil.rmtree(proj_mem_dir)
                 print(f"Purged project memory directory: {proj_mem_dir}")
-            if global_index.is_file():
-                lines = global_index.read_text(encoding="utf-8").splitlines(keepends=True)
-                filtered = [ln for ln in lines if f"projects/{slug}/index" not in ln]
-                if len(filtered) != len(lines):
-                    if not dry_run:
-                        write_text_atomic(global_index, "".join(filtered))
-                    print(f"Removed pointer for {slug} from {global_index}")

@@ -11,9 +11,37 @@ from ..core.env import CheckResult, RuntimeEnv, read_json_dict
 from .base import AgentAdapter, IntegrationContext, VERIFY_SECTION
 
 
-def _is_claude_session_hook(item: Any) -> bool:
-    s = json.dumps(item)
-    return ("hook session-start" in s or "hooks/session-start.py" in s) and "--harness claude" in s
+def _iter_claude_commands(item: Any) -> list[str]:
+    if not isinstance(item, dict):
+        return []
+    hooks = item.get("hooks")
+    if not isinstance(hooks, list):
+        return []
+    return [str(h.get("command", "")) for h in hooks if isinstance(h, dict)]
+
+
+def _is_managed_claude_session_hook(item: Any) -> bool:
+    return any(
+        ("hook session-start" in cmd or "hooks/session-start.py" in cmd) and "--harness claude" in cmd
+        for cmd in _iter_claude_commands(item)
+    )
+
+
+def _is_current_claude_session_hook(item: Any, cli_bin: Path) -> bool:
+    expected = f'"{cli_bin}" hook session-start --harness claude'
+    return any(expected in cmd and "hooks/session-start.py" not in cmd for cmd in _iter_claude_commands(item))
+
+
+def _is_managed_claude_prompt_hook(item: Any) -> bool:
+    return any(
+        "hook prompt-submit" in cmd and "--harness claude" in cmd
+        for cmd in _iter_claude_commands(item)
+    )
+
+
+def _is_current_claude_prompt_hook(item: Any, cli_bin: Path) -> bool:
+    expected = f'"{cli_bin}" hook prompt-submit --harness claude'
+    return any(expected in cmd for cmd in _iter_claude_commands(item))
 
 
 class ClaudeAdapter(AgentAdapter):
@@ -52,25 +80,34 @@ class ClaudeAdapter(AgentAdapter):
         hooks = data.setdefault("hooks", {})
         if not isinstance(hooks, dict):
             raise ValueError(f"hooks is not an object in {path}")
-        session_start = hooks.setdefault("SessionStart", [])
-        if not isinstance(session_start, list):
-            raise ValueError(f"hooks.SessionStart is not a list in {path}")
+        changed = False
 
-        desired_entry = {
-            "hooks": [
-                {
-                    "type": "command",
-                    "command": f'"{ctx.env.cli_bin}" hook session-start --harness claude',
-                    "timeout": 5,
-                }
-            ]
-        }
-        filtered = [item for item in session_start if not _is_claude_session_hook(item)]
-        filtered.append(desired_entry)
-        if filtered != session_start:
-            hooks["SessionStart"] = filtered
+        for event, subcmd, matcher_fn in (
+            ("SessionStart", "session-start", _is_managed_claude_session_hook),
+            ("UserPromptSubmit", "prompt-submit", _is_managed_claude_prompt_hook),
+        ):
+            existing = hooks.setdefault(event, [])
+            if not isinstance(existing, list):
+                raise ValueError(f"hooks.{event} is not a list in {path}")
+            desired_entry = {
+                "matcher": "",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f'"{ctx.env.cli_bin}" hook {subcmd} --harness claude',
+                        "timeout": 5,
+                    }
+                ],
+            }
+            filtered = [item for item in existing if not matcher_fn(item)]
+            filtered.append(desired_entry)
+            if filtered != existing:
+                hooks[event] = filtered
+                changed = True
+
+        if changed:
             ctx.patcher.write_json(path, data)
-            print(f"  [hook] configured SessionStart in {path}")
+            print(f"  [hook] configured SessionStart + UserPromptSubmit in {path}")
 
     def uninstall(self, ctx: IntegrationContext, *, no_restore_omp: bool = False) -> None:
         self._remove_json_mcp(ctx, self._mcp_path(ctx.env))
@@ -85,20 +122,27 @@ class ClaudeAdapter(AgentAdapter):
         hooks = data.get("hooks")
         if not isinstance(hooks, dict):
             return
-        session_start = hooks.get("SessionStart")
-        if not isinstance(session_start, list):
+        changed = False
+        for event, matcher_fn in (
+            ("SessionStart", _is_managed_claude_session_hook),
+            ("UserPromptSubmit", _is_managed_claude_prompt_hook),
+        ):
+            existing = hooks.get(event)
+            if not isinstance(existing, list):
+                continue
+            filtered = [item for item in existing if not matcher_fn(item)]
+            if len(filtered) != len(existing):
+                changed = True
+                if filtered:
+                    hooks[event] = filtered
+                else:
+                    del hooks[event]
+        if not changed:
             return
-        filtered = [item for item in session_start if not _is_claude_session_hook(item)]
-        if len(filtered) == len(session_start):
-            return
-        if filtered:
-            hooks["SessionStart"] = filtered
-        else:
-            del hooks["SessionStart"]
         if not hooks:
             del data["hooks"]
         ctx.patcher.write_json(path, data, backup=False)
-        print(f"  [hook] removed SessionStart entry from {path}")
+        print(f"  [hook] removed agent-brain hooks from {path}")
 
     def verify(self, env: RuntimeEnv, cfg: AppConfig) -> list[CheckResult]:
         if not self.is_detected(env):
@@ -106,11 +150,19 @@ class ClaudeAdapter(AgentAdapter):
         results = [self._verify_json_mcp(env, self._mcp_path(env))]
         if cfg.agents.hooks:
             sp = self._settings_path(env)
-            data = read_json_dict(sp) if sp.is_file() else {}
-            ss = (data.get("hooks") or {}).get("SessionStart") or []
-            if isinstance(ss, list) and any(_is_claude_session_hook(item) for item in ss):
-                results.append(CheckResult("ok", VERIFY_SECTION, "Claude Code SessionStart hook registered"))
+            try:
+                data = read_json_dict(sp) if sp.is_file() else {}
+            except Exception as exc:
+                results.append(CheckResult("fail", VERIFY_SECTION, f"Claude Code settings.json invalid JSON: {exc}"))
+                data = {}
+            hooks = data.get("hooks") or {}
+            ss = hooks.get("SessionStart") or []
+            ups = hooks.get("UserPromptSubmit") or []
+            ss_ok = isinstance(ss, list) and any(_is_current_claude_session_hook(item, env.cli_bin) for item in ss)
+            ups_ok = isinstance(ups, list) and any(_is_current_claude_prompt_hook(item, env.cli_bin) for item in ups)
+            if ss_ok and ups_ok:
+                results.append(CheckResult("ok", VERIFY_SECTION, "Claude Code SessionStart + UserPromptSubmit hooks registered"))
             else:
-                results.append(CheckResult("fail", VERIFY_SECTION, f"Claude Code SessionStart hook missing ({sp})"))
+                results.append(CheckResult("fail", VERIFY_SECTION, f"Claude Code hooks missing or incomplete ({sp})"))
         results.extend(self._verify_md_rule(cfg, self._rule_path(env)))
         return results

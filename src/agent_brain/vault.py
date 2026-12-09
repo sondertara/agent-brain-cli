@@ -33,10 +33,14 @@ def ensure_vault(data_dir: Path, env: RuntimeEnv, *, dry_run: bool = False) -> N
 
     mem_tmpl = skeleton / "memory"
     if mem_tmpl.is_dir():
+        domains_dir = data_dir / "memory" / "domains"
+        has_custom_domains = domains_dir.is_dir() and any(domains_dir.glob("*.md"))
         for src_file in sorted(mem_tmpl.rglob("*")):
             if not src_file.is_file():
                 continue
             rel = src_file.relative_to(mem_tmpl)
+            if rel.as_posix() == "domains/general.md" and has_custom_domains:
+                continue
             dst_file = data_dir / "memory" / rel
             if not dst_file.exists() and not dry_run:
                 dst_file.parent.mkdir(parents=True, exist_ok=True)

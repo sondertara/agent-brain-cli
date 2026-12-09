@@ -1,23 +1,22 @@
 ---
 name: memory-defrag
-description: Periodic maintenance skill for Basic Memory (`<data_dir>/memory/`) to merge duplicate observations, prune stale facts, split oversized L1 files into L2 notes, and keep L0 indexes lean.
+description: Periodic maintenance skill for Basic Memory (`<data_dir>/memory/`) to merge duplicate observations, prune stale or repo-derivable facts, keep `core/profile.md` tiny, and split oversized domain/project cards.
 ---
 
 # Memory Defrag
 
 ## 1. Audit & Triage
 
-1. Inspect `global/index.md`, `global/*.md`, and active `projects/*/index.md` sizes and structure.
-2. Run `basic-memory status` / `basic-memory orphans` (via MCP or CLI) to detect unlinked notes, duplicate titles, or oversized files.
+1. Check `core/profile.md` (must remain <= 8 lines / ~800 chars), `domains/*.md`, and `projects/*/pitfalls.md` sizes.
+2. Run `agent-brain status` / `basic-memory status --project brain` to review note counts and flag repo-derivable summaries or stale contradictions.
 
 ## 2. Cleanup Operations
 
-- **Deduplicate**: merge repeated or overlapping `[category]` observations within `preferences.md`, `decisions.md`, and `pitfalls.md`.
-- **Resolve contradictions**: when newer decisions supersede older ones, mark or replace the stale observation rather than keeping conflicting rules active.
-- **Split bloat**: move deep details out of L0/L1 files (> ~150 lines) into targeted L2 notes linked via `[[wikilink]]`.
-- **Fix orphans**: ensure every valid project/playbook note is reachable from its L0 `index.md`.
-- **Enforce Skill boundary**: if a memory note grew into a reusable procedure, extract it via `skill-distill` and replace the note body with a 1-line reference.
+- **Deduplicate & update in place**: merge repeated or overlapping `[category]` observations within `domains/*.md`, `decisions.md`, and `pitfalls.md`; replace contradicted facts instead of keeping both.
+- **Prune repo bloat**: delete or trim notes that merely mirror repository directory layouts or `AGENTS.md` architecture docs.
+- **Ensure self-contained lines**: rewrite observations with vague pronouns so each bullet can stand alone in scoped hybrid recall.
+- **Enforce Skill boundary**: if a memory note grew into a multi-step procedure, extract it via `skill-distill` and keep only a concise observation referencing the skill.
 
 ## 3. Verify Index
 
-After edits, trigger `agent-brain doctor --fix --reindex` (or `basic-memory reindex --project brain`) if needed and confirm L0 indexes remain under ~300 tokens.
+After edits, run `agent-brain doctor --fix --reindex` and test with `agent-brain recall --explain "<sample query>"` to confirm crisp retrieval.

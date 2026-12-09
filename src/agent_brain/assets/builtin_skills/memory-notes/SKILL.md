@@ -1,6 +1,6 @@
 ---
 name: memory-notes
-description: Standards for writing and updating Markdown notes in Basic Memory (`~/agent-brain/memory/`). Use when creating or editing global profiles, project ADRs, pitfalls, or playbooks so graph links, observations, and hybrid vector retrieval stay accurate.
+description: Standards for writing and updating atomic Markdown notes in Basic Memory (`~/agent-brain/memory/`). Use when creating or editing core profiles, domain preference cards, project pitfalls/decisions, or playbooks so FTS5 and `Qwen3-Embedding` recall crisp self-contained facts.
 ---
 
 # Memory Notes Standard
@@ -11,23 +11,20 @@ Every note must include concise YAML frontmatter:
 ```yaml
 ---
 title: Descriptive Note Title
-type: profile | preferences | project-index | architecture | decisions | pitfalls | playbook
-tier: L0 | L1 | L2
+type: core | domain | decisions | pitfalls | playbook
 tags: [kebab-case, keywords]
+match_files: [go.mod] # optional, only for `domains/*.md` deterministic SessionStart attach
 ---
 ```
 
-## 2. Semantic Observations & Relations
+## 2. Self-Contained Atomic Observations
 
-Use Basic Memory's structured bullet conventions so both FTS5 and `Qwen3-Embedding` retrieve crisp chunks:
-- **Observations**: `- [category] Concise, self-contained factual statement (no vague pronouns).`
-  - Common categories: `[environment]`, `[stack]`, `[preference]`, `[decision]`, `[pitfall]`, `[fix]`, `[constraint]`.
-- **Relations**: link related notes with standard wikilinks under `## Relations`:
-  - `- part_of [[projects/<slug>/index]]`
-  - `- relates_to [[global/preferences]]`
+Both FTS5 and `Qwen3-Embedding` chunk and retrieve individual `- [category]` lines:
+- Format: `- [category] Self-contained factual statement naming the concrete tool, module, flag, or constraint (no vague pronouns like "it" or "this service").`
+- Common categories: `[environment]`, `[stack]`, `[preference]`, `[decision]`, `[pitfall]`, `[fix]`, `[constraint]`, `[runbook]`.
+- Only add `## Relations` when a real cross-note link (`- relates_to [[playbooks/...]]`) adds value; never link to hollow index files.
 
-## 3. Sizing & Hygiene
+## 3. Scope & Hygiene Rules
 
-- Keep **L0 (`index.md`)** files strictly under ~300 tokens: short summary + pointer list only.
-- Keep **L1** notes scannable; if a topic exceeds ~150 lines, split deep details into an **L2** sub-note and link it via `[[wikilink]]`.
-- Update or replace contradicted facts in place instead of appending conflicting history.
+- **Never duplicate repo docs**: do not write `architecture.md` files summarizing directories already documented in the project's `AGENTS.md` / `README.md` / `docs/`.
+- **Update in place**: use `bm_edit` / `edit_file` to replace contradicted or superseded observations rather than appending conflicting history.

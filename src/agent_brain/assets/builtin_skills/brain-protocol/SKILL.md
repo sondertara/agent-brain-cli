@@ -1,6 +1,6 @@
 ---
 name: brain-protocol
-description: Progressive L0->L1->L2 memory retrieval and writeback protocol via Basic Memory MCP (`brain` project), plus strict boundary routing between semantic memory, project-local `.agents/skills/`, and curated global skills. Use when starting a project task, when corrected by the user, or after solving a non-trivial workflow.
+description: Writeback and boundary routing protocol for Basic Memory (`brain` project) and Skills. Use ONLY when persisting user corrections, project decisions/pitfalls, organizing memory, or deciding between memory notes vs skills—do NOT load at the start of ordinary coding tasks.
 ---
 
 # Brain Protocol
@@ -9,20 +9,23 @@ description: Progressive L0->L1->L2 memory retrieval and writeback protocol via 
 
 | What | Where | How it loads |
 | :--- | :--- | :--- |
-| **User profile, preferences, project architecture, ADRs, pitfalls** | `basic-memory` (`brain` project: `global/*`, `projects/<slug>/*`) | L0 via SessionStart + semantic/hybrid MCP search on demand |
-| **One-off / rare troubleshooting runbooks** | `basic-memory` (`playbooks/<slug>.md`) | Semantic search on demand (0 baseline prompt cost) |
+| **Core machine baseline (<= 8 lines)** | `core/profile.md` | SessionStart workspace baseline (always) |
+| **Domain preferences & tech stack habits** | `domains/<domain>.md` (`match_files:` for workspace auto-attach) | SessionStart (when matched) + per-turn scoped hybrid recall |
+| **Project-specific non-obvious pitfalls & ADRs** | `projects/<slug>/{pitfalls,decisions}.md` | Isolated per workspace; `pitfalls.md` at SessionStart, `decisions.md` via per-turn recall / `read_file` |
+| **Cross-project deep runbooks** | `playbooks/<slug>.md` | Scoped hybrid recall / `bm_search` on demand (0 baseline cost) |
 | **Project-specific repeatable workflows** | `<repo>/.agents/skills/<name>/SKILL.md` | Auto-discovered inside that repo only |
 | **User-authored cross-project workflows (keep <= 30 total)** | `<data_dir>/skills/<name>/SKILL.md` | Symlinked to `~/.agents/skills/` via `agent-brain doctor --fix` |
 
-## 2. Progressive Retrieval (L0 -> L1 -> L2)
+## 2. Retrieval Rules (Zero Ceremony)
 
-1. **L0 (Index first)**: Rely on the SessionStart L0 brief or read `global/index.md` / `projects/<slug>/index.md`. Never dump entire folders.
-2. **L1 (Targeted note)**: Read only the relevant note (`global/preferences.md`, `projects/<slug>/pitfalls.md`, etc.) or run a narrow `search_notes` query.
-3. **L2 (Graph / deep context)**: Follow `[[wikilink]]` relations or call `build_context` only when L1 lacks required details.
+1. Rely on automatic Hook injection (`SessionStart` workspace baseline + `PreInvocation` / `UserPromptSubmit` scoped recall). Never run routine index lookups at task start.
+2. When a recalled line points to `<data_dir>/memory/...` and full context is needed, call `read_file` directly on the Markdown path.
+3. For deliberate cross-project exploration or link traversal, use `agent-brain recall "<query>"` or `basic-memory` MCP tools `bm_search` / `bm_context` (`project="brain"`).
 
 ## 3. Low-Noise Writeback Triggers
 
-- **User correction or explicit preference** -> Update `global/preferences.md` or `global/user-profile.md` (1–2 concise observation bullets; deduplicate/replace stale entries instead of appending blindly).
-- **Project milestone, ADR, or hard-won pitfall** -> Update `projects/<slug>/decisions.md` or `pitfalls.md` (lazily create the project folder from `projects/_template` or run `agent-brain project init` if needed, and keep a 1-line pointer in `global/index.md`).
-- **Reusable multi-step workflow** -> Invoke `skill-distill` to decide between `discard`, `improve`, `merge`, or `create` (project-local vs global).
+- **Do NOT store repo-derivable facts** (directory trees, existing module lists, `AGENTS.md` architecture).
+- **User correction or explicit preference** -> Update `domains/<domain>.md` (or `core/profile.md` only if universal across all languages/tasks) using `bm_edit` / `edit_file` (replace stale observations instead of blindly appending).
+- **Project ADR or hard-won pitfall** -> Update `projects/<slug>/{decisions,pitfalls}.md` (run `agent-brain project init` if the project folder does not exist yet).
+- **Reusable multi-step workflow** -> Invoke `skill-distill` to route between project-local `.agents/skills/` and `<data_dir>/skills/`.
 - **Hygiene request** ("整理记忆/复盘") -> Invoke `memory-reflect` or `memory-defrag`.

@@ -217,12 +217,12 @@ class BasicMemoryClient:
                 else CheckResult("fail", section, "basic-memory doctor failed")
             )
             gr = subprocess.run(
-                [str(bm_bin), "grep", "--semantic", "工程原则与回答风格", "--project", "brain", "--json"],
+                [str(bm_bin), "grep", "--semantic", "工作环境 技术栈 偏好", "--project", "brain", "--json"],
                 env=sub_env,
                 capture_output=True,
                 text=True,
             )
-            if any(k in gr.stdout for k in ("preferences", "Global Memory Index", "User Preferences")):
+            if gr.returncode == 0 and any(k in gr.stdout for k in ("core/", "domains/", "profile", "file_path", "permalink")):
                 results.append(CheckResult("ok", section, "semantic search retrieved expected memory note"))
             else:
                 results.append(CheckResult("fail", section, f"semantic search did not retrieve expected note ({gr.stdout[:180]})"))

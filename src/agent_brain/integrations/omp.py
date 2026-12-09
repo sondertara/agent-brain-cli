@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Any
 from ..config import AppConfig
 from ..core.env import CheckResult, RuntimeEnv
 from .base import AgentAdapter, IntegrationContext, VERIFY_SECTION
+
+MANAGED_EXT_MARKER = "// Managed by agent-brain (omp extension)"
 
 
 class OmpAdapter(AgentAdapter):
@@ -23,6 +26,14 @@ class OmpAdapter(AgentAdapter):
     @staticmethod
     def _config_path(env: RuntimeEnv) -> Path:
         return env.home / ".omp" / "agent" / "config.yml"
+
+    @staticmethod
+    def _rule_path(env: RuntimeEnv) -> Path:
+        return env.home / ".omp" / "agent" / "AGENTS.md"
+
+    @staticmethod
+    def _extension_path(env: RuntimeEnv) -> Path:
+        return env.home / ".omp" / "agent" / "extensions" / "agent-brain.js"
 
     @staticmethod
     def _sub_env(env: RuntimeEnv) -> dict[str, str]:
@@ -72,7 +83,19 @@ class OmpAdapter(AgentAdapter):
             self._omp_set(ctx.env, "memory.backend", "off", dry_run=ctx.patcher.dry_run)
             self._omp_set(ctx.env, "autolearn.enabled", "false", dry_run=ctx.patcher.dry_run)
             print(f"  [omp] set memory.backend=off and autolearn.enabled=false (previous={omp_prev})")
+        if ctx.cfg.agents.hooks:
+            self._sync_extension(ctx)
+        self._sync_md_rule(ctx, self._rule_path(ctx.env))
         return {"omp_prev": omp_prev}
+
+    def _sync_extension(self, ctx: IntegrationContext) -> None:
+        template = (ctx.env.assets_dir / "plugins" / "omp_extension.js").read_text(encoding="utf-8")
+        rendered = template.replace("__CLI_BIN__", json.dumps(str(ctx.env.cli_bin)))
+        ext_path = self._extension_path(ctx.env)
+        if ext_path.is_file() and ext_path.read_text(encoding="utf-8") == rendered:
+            return
+        ctx.patcher.write_text(ext_path, rendered, backup=True)
+        print(f"  [hook] configured OMP auto-recall extension in {ext_path}")
 
     def uninstall(self, ctx: IntegrationContext, *, no_restore_omp: bool = False) -> None:
         self._remove_json_mcp(ctx, self._mcp_path(ctx.env))
@@ -83,6 +106,16 @@ class OmpAdapter(AgentAdapter):
                 if val is not None:
                     self._omp_set(ctx.env, key, str(val), dry_run=ctx.patcher.dry_run)
                     print(f"  [omp] restored {key}={val}")
+        ext_path = self._extension_path(ctx.env)
+        if ext_path.is_file():
+            try:
+                txt = ext_path.read_text(encoding="utf-8")
+            except OSError:
+                txt = ""
+            if MANAGED_EXT_MARKER in txt:
+                ctx.patcher.unlink(ext_path)
+                print(f"  [hook] removed OMP extension {ext_path}")
+        self._remove_md_rule(ctx, self._rule_path(ctx.env))
 
     def verify(self, env: RuntimeEnv, cfg: AppConfig) -> list[CheckResult]:
         if not self.is_detected(env):
@@ -95,4 +128,15 @@ class OmpAdapter(AgentAdapter):
                 results.append(CheckResult("ok", VERIFY_SECTION, "OMP built-in memory/autolearn disabled (memory.backend=off, autolearn.enabled=false)"))
             else:
                 results.append(CheckResult("warn", VERIFY_SECTION, f"OMP settings: memory.backend={mb}, autolearn.enabled={ae}"))
+        if cfg.agents.hooks:
+            ext_path = self._extension_path(env)
+            if ext_path.is_file():
+                txt = ext_path.read_text(encoding="utf-8")
+                if MANAGED_EXT_MARKER in txt and str(env.cli_bin) in txt:
+                    results.append(CheckResult("ok", VERIFY_SECTION, f"OMP auto-recall extension registered ({ext_path})"))
+                else:
+                    results.append(CheckResult("fail", VERIFY_SECTION, f"OMP extension invalid or stale in {ext_path}"))
+            else:
+                results.append(CheckResult("fail", VERIFY_SECTION, f"OMP auto-recall extension missing ({ext_path})"))
+        results.extend(self._verify_md_rule(cfg, self._rule_path(env)))
         return results

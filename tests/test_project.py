@@ -31,15 +31,14 @@ class TestProject(unittest.TestCase):
 
             slug, mem_dir = project.init_project(cfg, str(non_git_proj), None, env=env)
             self.assertEqual(slug, "测试非Git项目")
-            self.assertTrue((mem_dir / "index.md").is_file())
+            self.assertTrue((mem_dir / "pitfalls.md").is_file())
+            self.assertTrue((mem_dir / "decisions.md").is_file())
+            self.assertFalse((mem_dir / "index.md").exists())
             self.assertFalse((non_git_proj / ".agents").exists())
-            self.assertIn("projects/测试非Git项目/index", (data_dir / "memory" / "global" / "index.md").read_text(encoding="utf-8"))
+            self.assertFalse((data_dir / "memory" / "global" / "index.md").exists())
 
             matched = project.resolve_project(nested, None, data_dir / "memory" / "projects", env=env)
-            self.assertIsNotNone(matched)
-            assert matched is not None
-            self.assertEqual(matched[0], "测试非Git项目")
-            self.assertEqual(matched[1], mem_dir / "index.md")
+            self.assertEqual(matched, ("测试非Git项目", mem_dir))
 
             rows = project.list_projects(cfg, env=env)
             self.assertEqual(len(rows), 1)
@@ -47,7 +46,6 @@ class TestProject(unittest.TestCase):
 
             project.remove_project(cfg, slug, env=env, purge=True)
             self.assertFalse(mem_dir.exists())
-            self.assertNotIn("projects/测试非Git项目/index", (data_dir / "memory" / "global" / "index.md").read_text(encoding="utf-8"))
             self.assertIsNone(project.resolve_project(nested, None, data_dir / "memory" / "projects", env=env))
 
     def test_vcs_and_agent_marker_fallback_tiers(self) -> None:
@@ -64,12 +62,12 @@ class TestProject(unittest.TestCase):
             subdir.mkdir(parents=True)
 
             # Create memory directory directly without local projects.json binding to test Tier 3 (.git)
-            proj_idx = data_dir / "memory" / "projects" / "demo-service" / "index.md"
-            proj_idx.parent.mkdir(parents=True)
-            proj_idx.write_text("# Demo Service\n", encoding="utf-8")
+            proj_pit = data_dir / "memory" / "projects" / "demo-service" / "pitfalls.md"
+            proj_pit.parent.mkdir(parents=True)
+            proj_pit.write_text("# Demo Service Pitfalls\n", encoding="utf-8")
 
             found = project.resolve_project(subdir, None, data_dir / "memory" / "projects", env=env)
-            self.assertEqual(found, ("demo-service", proj_idx))
+            self.assertEqual(found, ("demo-service", proj_pit.parent))
 
 
 if __name__ == "__main__":

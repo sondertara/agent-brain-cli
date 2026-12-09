@@ -11,8 +11,9 @@ from . import integrations
 from .backends.basic_memory import BasicMemoryClient, probe_embedding_endpoint
 from .config import load_config
 from .core.env import CheckResult, RuntimeEnv, read_json_dict
-from .hook import build_brief, format_output
+from .hook import build_prompt_recall_brief, build_session_start_brief, format_output
 from .project import list_projects
+from .recall import recall_observations
 
 
 def run_status(env: RuntimeEnv | None = None, *, as_json: bool = False) -> int:
@@ -131,20 +132,61 @@ def collect_doctor_checks(env: RuntimeEnv | None = None) -> list[CheckResult]:
 
     results.extend(BasicMemoryClient(runtime).verify(cfg, data_dir))
 
-    # 3. SessionStart Hook
-    sec_hook = "SessionStart Hook"
-    for harness in ("antigravity", "claude"):
+    # 3. Two-Stage Hooks & Scoped Hybrid Recall
+    sec_hook = "Hooks & Scoped Hybrid Recall"
+    for harness in ("antigravity", "claude", "cursor"):
         t0 = time.perf_counter()
-        out = format_output(harness, build_brief({"cwd": str(data_dir), "workspacePaths": [str(data_dir)]}, env=runtime))
+        sample_payload = (
+            {"workspace_roots": [str(runtime.home)], "conversation_id": "doctor-probe"}
+            if harness == "cursor"
+            else {"cwd": str(runtime.home), "workspacePaths": []}
+        )
+        out = format_output(
+            harness,
+            build_session_start_brief(sample_payload, env=runtime),
+            event="SessionStart",
+        )
         ms = (time.perf_counter() - t0) * 1000
         try:
             parsed = json.loads(out)
-            if "Global Memory Index" in json.dumps(parsed, ensure_ascii=False):
-                results.append(CheckResult("ok", sec_hook, f"session-start hook ({harness}) valid JSON with L0 index ({ms:.1f} ms)"))
+            dumped = json.dumps(parsed, ensure_ascii=False)
+            if "workspace-baseline" in dumped and "Active Projects" not in dumped:
+                results.append(CheckResult("ok", sec_hook, f"session-start ({harness}) valid baseline without project leak ({ms:.1f} ms)"))
             else:
-                results.append(CheckResult("fail", sec_hook, f"session-start hook ({harness}) omitted L0 index"))
+                results.append(CheckResult("fail", sec_hook, f"session-start ({harness}) invalid baseline output"))
         except Exception as exc:
-            results.append(CheckResult("fail", sec_hook, f"session-start hook ({harness}) invalid JSON: {exc}"))
+            results.append(CheckResult("fail", sec_hook, f"session-start ({harness}) invalid JSON: {exc}"))
+
+    trivial_out = format_output(
+        "antigravity",
+        build_prompt_recall_brief({"invocationNum": 0, "lastUserInput": "push下吧"}, env=runtime),
+        event="PreInvocation",
+    )
+    followup_out = format_output(
+        "antigravity",
+        build_prompt_recall_brief({"invocationNum": 1, "lastUserInput": "glibc 2.31 offline packaging"}, env=runtime),
+        event="PreInvocation",
+    )
+    if trivial_out == "{}" and followup_out == "{}":
+        results.append(CheckResult("ok", sec_hook, "prompt-submit skips trivial prompts and invocationNum>0"))
+    else:
+        results.append(CheckResult("fail", sec_hook, f"prompt-submit noise filter failed ({trivial_out}, {followup_out})"))
+
+    probe_res = recall_observations(
+        "Linux 桌面 KDE Wayland 与离线打包 glibc 基线",
+        cwd=runtime.home,
+        allow_sync=False,
+        env=runtime,
+        cfg=cfg,
+    )
+    mode = "hybrid vector+lexical" if probe_res.used_vector else "lexical fallback"
+    results.append(
+        CheckResult(
+            "ok" if probe_res.hits else "warn",
+            sec_hook,
+            f"recall probe ({mode}): {len(probe_res.hits)} hit(s) across {probe_res.candidates_considered} observations ({probe_res.elapsed_ms:.1f} ms)",
+        )
+    )
 
     # 4. Multi-Agent MCP, Hooks, Rules & Skills
     results.extend(integrations.verify_all(cfg, runtime))

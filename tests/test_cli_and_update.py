@@ -12,9 +12,9 @@ from agent_brain.core.env import RuntimeEnv
 
 
 class TestCliAndUpdate(unittest.TestCase):
-    def test_help_lists_six_user_commands_and_excludes_sync(self) -> None:
+    def test_help_lists_user_commands_and_excludes_sync(self) -> None:
         help_text = cli.build_parser().format_help()
-        for cmd in ("status", "doctor", "config", "project", "update", "uninstall"):
+        for cmd in ("status", "doctor", "config", "project", "recall", "update", "uninstall"):
             self.assertIn(cmd, help_text)
         # Ensure `sync` is completely removed from CLI subparsers
         with self.assertRaises(SystemExit) as cm:

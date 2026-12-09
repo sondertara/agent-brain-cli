@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, Mapping
 
 
-VALID_AGENTS = ("antigravity", "claude", "cursor", "omp", "codex")
+VALID_AGENTS = ("antigravity", "claude", "cursor", "omp", "codex", "opencode")
 
 
 @dataclass(frozen=True)
@@ -108,6 +108,10 @@ class RuntimeEnv:
         return self.state_dir / "backups"
 
     @property
+    def sessions_dir(self) -> Path:
+        return self.state_dir / "sessions"
+
+    @property
     def bm_bin(self) -> Path:
         return self.bin_dir / "basic-memory"
 
@@ -126,6 +130,10 @@ class RuntimeEnv:
         if self.environ.get("XDG_CONFIG_HOME"):
             return self.config_home / "basic-memory" / "config.json"
         return self.home / ".basic-memory" / "config.json"
+
+    @property
+    def bm_db_file(self) -> Path:
+        return self.bm_config_file.parent / "memory.db"
 
     @property
     def assets_dir(self) -> Path:
@@ -169,6 +177,90 @@ def read_json_dict(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     raw = path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return {}
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected JSON object in {path}")
+    return data
+
+
+def strip_jsonc(raw: str) -> str:
+    """Strip `//` line comments, `/* */` block comments, and trailing commas outside strings."""
+    out: list[str] = []
+    n = len(raw)
+    i = 0
+    in_str = False
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] not in ("\n", "\r"):
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"):
+                i += 1
+            i = min(n, i + 2)
+            continue
+        out.append(ch)
+        i += 1
+
+    # Second pass: remove trailing commas before `}` or `]` outside strings.
+    no_comments = "".join(out)
+    cleaned: list[str] = []
+    m = len(no_comments)
+    j = 0
+    in_str = False
+    while j < m:
+        ch = no_comments[j]
+        if in_str:
+            cleaned.append(ch)
+            if ch == "\\" and j + 1 < m:
+                cleaned.append(no_comments[j + 1])
+                j += 2
+                continue
+            if ch == '"':
+                in_str = False
+            j += 1
+            continue
+        if ch == '"':
+            in_str = True
+            cleaned.append(ch)
+            j += 1
+            continue
+        if ch == ",":
+            k = j + 1
+            while k < m and no_comments[k] in (" ", "\t", "\r", "\n"):
+                k += 1
+            if k < m and no_comments[k] in ("}", "]"):
+                j += 1
+                continue
+        cleaned.append(ch)
+        j += 1
+    return "".join(cleaned)
+
+
+def read_jsonc_dict(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    raw = strip_jsonc(path.read_text(encoding="utf-8")).strip()
     if not raw:
         return {}
     data = json.loads(raw)

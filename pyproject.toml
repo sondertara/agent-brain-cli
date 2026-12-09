@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "agent-brain"
 version = "0.1.0"
-description = "Lightweight file-first memory & skill governance CLI across Antigravity, Claude Code, Cursor, OMP, and Codex"
+description = "Lightweight file-first memory & skill governance CLI across Antigravity, Claude Code, Cursor, OMP, Codex, and OpenCode"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.12"

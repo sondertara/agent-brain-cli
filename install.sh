@@ -101,12 +101,13 @@ if ((UNINSTALL_MODE)); then
 
   STATE_FILE="$STATE_HOME/agent-brain/state.json"
   CFG_FILE="$CONFIG_HOME/agent-brain/config.toml"
-  "$PY_BIN" - "$STATE_FILE" "$CFG_FILE" "$DATA_HOME/agent-brain/builtin-skills" "$DRY" "$NO_RESTORE_OMP" "$UNLINK_SKILLS" "$PURGE_DATA" <<'PY'
+  "$PY_BIN" - "$STATE_FILE" "$CFG_FILE" "$DATA_HOME/agent-brain/builtin-skills" "$DRY" "$NO_RESTORE_OMP" "$UNLINK_SKILLS" "$PURGE_DATA" "$CONFIG_HOME" <<'PY'
 import json, os, pathlib, re, shutil, subprocess, sys, tempfile, tomllib
 
 state_file, cfg_file = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 builtin_root = pathlib.Path(sys.argv[3]).resolve()
 dry, no_restore_omp, unlink_skills, purge_data = map(int, sys.argv[4:8])
+config_home = pathlib.Path(sys.argv[8])
 home = pathlib.Path.home()
 
 state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.is_file() else {}
@@ -131,6 +132,44 @@ def write_atomic(path: pathlib.Path, content: str) -> None:
         fh.write(content)
     os.replace(tmp, path)
 
+def strip_jsonc(raw: str) -> str:
+    out, n, i, in_str = [], len(raw), 0, False
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(raw[i + 1]); i += 2; continue
+            if ch == '"': in_str = False
+            i += 1; continue
+        if ch == '"': in_str = True; out.append(ch); i += 1; continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] not in ("\n", "\r"): i += 1
+            continue
+        if ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"): i += 1
+            i = min(n, i + 2); continue
+        out.append(ch); i += 1
+    s = "".join(out)
+    res, m, j, in_str = [], len(s), 0, False
+    while j < m:
+        ch = s[j]
+        if in_str:
+            res.append(ch)
+            if ch == "\\" and j + 1 < m:
+                res.append(s[j + 1]); j += 2; continue
+            if ch == '"': in_str = False
+            j += 1; continue
+        if ch == '"': in_str = True; res.append(ch); j += 1; continue
+        if ch == ",":
+            k = j + 1
+            while k < m and s[k] in (" ", "\t", "\r", "\n"): k += 1
+            if k < m and s[k] in ("}", "]"): j += 1; continue
+        res.append(ch); j += 1
+    return "".join(res)
+
 for p in [home / ".gemini/config/mcp_config.json", home / ".claude.json", home / ".cursor/mcp.json", home / ".omp/agent/mcp.json"]:
     if p.is_file():
         d = json.loads(p.read_text(encoding="utf-8") or "{}")
@@ -139,13 +178,63 @@ for p in [home / ".gemini/config/mcp_config.json", home / ".claude.json", home /
             del s["basic-memory"]
             write_atomic(p, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 
+for oc_cfg in (config_home / "opencode/opencode.json", config_home / "opencode/opencode.jsonc"):
+    if oc_cfg.is_file():
+        try:
+            d = json.loads(strip_jsonc(oc_cfg.read_text(encoding="utf-8")) or "{}")
+        except Exception:
+            continue
+        mcp = d.get("mcp")
+        if isinstance(mcp, dict):
+            ch = False
+            if "basic-memory" in mcp:
+                del mcp["basic-memory"]; ch = True
+            srv = mcp.get("servers")
+            if isinstance(srv, dict) and "basic-memory" in srv:
+                del srv["basic-memory"]; ch = True
+            if ch:
+                write_atomic(oc_cfg, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+
+for plugin_file in (config_home / "opencode/plugins/agent-brain.js", home / ".omp/agent/extensions/agent-brain.js"):
+    if plugin_file.is_file():
+        try:
+            if "// Managed by agent-brain" in plugin_file.read_text(encoding="utf-8") and not dry:
+                plugin_file.unlink()
+        except OSError:
+            pass
+
+cursor_hooks = home / ".cursor/hooks.json"
+if cursor_hooks.is_file():
+    d = json.loads(cursor_hooks.read_text(encoding="utf-8") or "{}")
+    h = d.get("hooks")
+    if isinstance(h, dict) and isinstance(h.get("sessionStart"), list):
+        arr = h["sessionStart"]
+        flt = [x for x in arr if not (isinstance(x, dict) and "hook session-start" in str(x.get("command", "")) and "--harness cursor" in str(x.get("command", "")))]
+        if len(flt) != len(arr):
+            if flt: h["sessionStart"] = flt
+            else: del h["sessionStart"]
+            if not h: del d["hooks"]
+            if not d or list(d.keys()) == ["version"]:
+                if not dry: cursor_hooks.unlink()
+            else:
+                write_atomic(cursor_hooks, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
+
 agy_hooks = home / ".gemini/config/hooks.json"
 if agy_hooks.is_file():
     d = json.loads(agy_hooks.read_text(encoding="utf-8") or "{}")
+    changed = False
+    for key in ("agent-brain-memory", "agent-brain-session-start"):
+        if key in d:
+            del d[key]
+            changed = True
     h = d.get("hooks")
     if isinstance(h, dict) and "agent-brain-session-start" in h:
         del h["agent-brain-session-start"]
-        if not h and len(d) == 1:
+        if not h:
+            del d["hooks"]
+        changed = True
+    if changed:
+        if not d:
             if not dry: agy_hooks.unlink()
         else:
             write_atomic(agy_hooks, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
@@ -154,18 +243,26 @@ cs = home / ".claude/settings.json"
 if cs.is_file():
     d = json.loads(cs.read_text(encoding="utf-8") or "{}")
     h = d.get("hooks")
-    if isinstance(h, dict) and isinstance(h.get("SessionStart"), list):
-        ss = h["SessionStart"]
-        flt = [x for x in ss if not (("hook session-start" in json.dumps(x) or "hooks/session-start.py" in json.dumps(x)) and "--harness claude" in json.dumps(x))]
-        if len(flt) != len(ss):
-            if flt: h["SessionStart"] = flt
-            else: del h["SessionStart"]
+    if isinstance(h, dict):
+        changed = False
+        for ev, sub in (("SessionStart", "hook session-start"), ("UserPromptSubmit", "hook prompt-submit")):
+            if isinstance(h.get(ev), list):
+                arr = h[ev]
+                flt = [x for x in arr if not ((sub in json.dumps(x) or "hooks/session-start.py" in json.dumps(x)) and "--harness claude" in json.dumps(x))]
+                if len(flt) != len(arr):
+                    changed = True
+                    if flt: h[ev] = flt
+                    else: del h[ev]
+        if changed:
             if not h: del d["hooks"]
             write_atomic(cs, json.dumps(d, indent=2, ensure_ascii=False) + "\n")
 
 for p, b, e in [
     (home / ".gemini/GEMINI.md", "<!-- >>> agent-brain >>> -->", "<!-- <<< agent-brain <<< -->"),
     (home / ".claude/CLAUDE.md", "<!-- >>> agent-brain >>> -->", "<!-- <<< agent-brain <<< -->"),
+    (home / ".omp/agent/AGENTS.md", "<!-- >>> agent-brain >>> -->", "<!-- <<< agent-brain <<< -->"),
+    (home / ".codex/AGENTS.md", "<!-- >>> agent-brain >>> -->", "<!-- <<< agent-brain <<< -->"),
+    (config_home / "opencode/AGENTS.md", "<!-- >>> agent-brain >>> -->", "<!-- <<< agent-brain <<< -->"),
     (home / ".codex/config.toml", "# >>> agent-brain >>>", "# <<< agent-brain <<<"),
 ]:
     if p.is_file():
@@ -181,7 +278,7 @@ for p, b, e in [
 user_skills_root = (data_dir / "skills").resolve()
 tracked_builtin = set(state.get("builtin_links") or [])
 tracked_user = set(state.get("user_skill_links") or [])
-for sdir in [home / ".agents/skills", home / ".claude/skills", home / ".cursor/skills", home / ".codex/skills"]:
+for sdir in [home / ".agents/skills", home / ".claude/skills", home / ".cursor/skills", home / ".codex/skills", config_home / "opencode/skills"]:
     if not sdir.is_dir():
         continue
     for entry in sdir.iterdir():
