@@ -52,7 +52,10 @@ mkdir -p "$STAGE/bin/llama.cpp" "$STAGE/models/qwen3-embed" "$STAGE/python" "$ST
 
 echo "==> [1/6] Staging uv binary (preferring static musl x86_64)"
 UV_STAGE_DL="$WORK_DIR/uv-musl.tar.gz"
-if command -v curl >/dev/null 2>&1 && curl -fsSL --retry 3 --max-time 60 "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz" -o "$UV_STAGE_DL"; then
+if [[ -n "${AGENT_BRAIN_UV_BIN:-}" && -x "$AGENT_BRAIN_UV_BIN" ]]; then
+  cp -a "$AGENT_BRAIN_UV_BIN" "$STAGE/bin/uv"
+  echo "    [ok] Bundled uv from AGENT_BRAIN_UV_BIN: $(file "$STAGE/bin/uv")"
+elif command -v curl >/dev/null 2>&1 && curl -fsSL --retry 3 --max-time 60 "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-musl.tar.gz" -o "$UV_STAGE_DL"; then
   mkdir -p "$WORK_DIR/uv-extract"
   tar -xzf "$UV_STAGE_DL" -C "$WORK_DIR/uv-extract"
   UV_EXTRACTED="$(find "$WORK_DIR/uv-extract" -type f -name uv | head -n1)"
@@ -208,7 +211,7 @@ if ! "$UV_BIN" pip install --dry-run --offline --no-index \
     --python-version 3.12 \
     --python-platform "x86_64-manylinux_${MANYLINUX_FLOOR}" \
     "$WORK_DIR/pkg-src/pyproject.toml" \
-    -o /dev/null
+    -o "$WORK_DIR/offline-check.lock" >/dev/null
 fi
 WHEEL_COUNT="$(find "$STAGE/wheels" -maxdepth 1 -name '*.whl' | wc -l)"
 echo "    [ok] Wheelhouse ready: $WHEEL_COUNT .whl files"
