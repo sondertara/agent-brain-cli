@@ -112,7 +112,11 @@ def sync_all(
         "data_dir": str(data_dir),
         "bm_bin": str(runtime.bm_bin),
         "cli_bin": str(runtime.cli_bin),
-        "agents": sorted(set(existing_state.get("agents", [])) | set(agent_names)),
+        "agents": (
+            sorted(set(agent_names))
+            if targets == "auto"
+            else sorted(set(existing_state.get("agents", [])) | set(agent_names))
+        ),
         "builtin_links": builtin_links,
         "user_skill_links": user_skill_links,
         "omp_prev": omp_prev,

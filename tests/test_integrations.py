@@ -296,6 +296,10 @@ if "--version" in sys.argv:
             self._seed_host_agents(env, data_dir)
 
             integrations.sync_all(cfg, env=env)
+            (env.home / ".codex" / "config.toml").unlink()
+            state_after_drop = integrations.sync_all(cfg, env=env)
+            self.assertNotIn("codex", state_after_drop["agents"])
+
             custom_link = env.home / ".agents" / "skills" / "my-vault-skill"
             self.assertTrue(custom_link.is_symlink())
 

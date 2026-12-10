@@ -35,6 +35,11 @@ TRIVIAL_PROMPTS = frozenset(
         "谢谢",
         "谢了",
         "收到",
+        "你好",
+        "您好",
+        "嗨",
+        "在吗",
+        "测试",
         "再试一次",
         "运行测试",
         "提交吧",
@@ -51,6 +56,11 @@ TRIVIAL_PROMPTS = frozenset(
         "thanks",
         "thank you",
         "lgtm",
+        "hello",
+        "hi",
+        "hey",
+        "yo",
+        "ping",
         "/compact",
         "/handoff",
     }
@@ -83,6 +93,7 @@ _ASCII_STOPWORDS = frozenset(
         "arg", "args", "flag", "flags", "option", "options", "default", "status", "state", "result",
         "output", "input", "event", "events", "handler", "handle", "hook", "hooks", "plugin", "plugins",
         "tool", "tools", "skill", "skills", "agent", "agents", "brain", "memory", "memories", "recall",
+        "antigravity", "claude", "codex", "cursor", "omp", "opencode", "hello", "hey",
         "note", "notes", "domain", "domains", "project", "projects", "playbook", "playbooks",
         "pitfall", "pitfalls", "decision", "decisions", "session", "sessions", "context", "prompt",
         "local", "remote", "global", "server", "servers", "service", "services", "client", "clients",
@@ -131,6 +142,8 @@ _PUNCT_STRIP_RE = re.compile(r"^[\s.,!?;:，。！？；：'\"`]+|[\s.,!?;:，�
 _PATH_SPAN_RE = re.compile(r"(?:~|/|\./|\.\./)[A-Za-z0-9._/-]+")
 _UNIT_NUM_RE = re.compile(r"^\d+(?:[._-]\d+)*(?:ms|s|m|h|d|b|kb|mb|gb|tb|px|rem|em|vh|vw|x\d+)?$")
 _DATE_STAMP_RE = re.compile(r"20\d{6}")
+_UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
+_HEX_CHARS = frozenset("0123456789abcdef")
 _PATH_EXTS = (
     ".tar.gz", ".tar.xz", ".tar.zst", ".tgz", ".zip", ".whl", ".md",
     ".json", ".jsonc", ".toml", ".yaml", ".yml", ".go", ".py", ".ts", ".js",
@@ -584,14 +597,27 @@ def _strip_path_dirs(text: str) -> str:
     return _PATH_SPAN_RE.sub(_repl, text)
 
 
+def _is_hex_hash(tok: str) -> bool:
+    """Return True for hex digest/ID chunks (>=6 hex chars containing both digits and a-f)."""
+    return (
+        len(tok) >= 6
+        and all(c in _HEX_CHARS for c in tok)
+        and any(c.isdigit() for c in tok)
+        and any("a" <= c <= "f" for c in tok)
+    )
+
+
 def _is_tech_entity(tok: str) -> bool:
-    if tok in _ASCII_STOPWORDS or len(tok) < 3 or _UNIT_NUM_RE.match(tok):
+    if tok in _ASCII_STOPWORDS or len(tok) < 3 or _UNIT_NUM_RE.match(tok) or _is_hex_hash(tok):
         return False
     if sum(1 for c in tok if "a" <= c <= "z") < 2:
         return False
     parts = [p for p in re.split(r"[-_.]+", tok) if p]
     return any(
-        p not in _ASCII_STOPWORDS and not _UNIT_NUM_RE.match(p) and not _DATE_STAMP_RE.fullmatch(p)
+        p not in _ASCII_STOPWORDS
+        and not _UNIT_NUM_RE.match(p)
+        and not _DATE_STAMP_RE.fullmatch(p)
+        and not _is_hex_hash(p)
         for p in parts
     )
 
@@ -599,7 +625,7 @@ def _is_tech_entity(tok: str) -> bool:
 def _extract_ascii_tokens(text: str, *, exclude: set[str] | None = None) -> tuple[set[str], set[str]]:
     """Return `(normal_tokens, tech_entities)` after stripping directory prefixes and boilerplate."""
     excl = exclude or set()
-    cleaned_text = _strip_path_dirs(text.lower())
+    cleaned_text = _UUID_RE.sub(" ", _strip_path_dirs(text.lower()))
     normal: set[str] = set()
     tech: set[str] = set()
     for raw in _ASCII_TOKEN_RE.findall(cleaned_text):
@@ -610,6 +636,7 @@ def _extract_ascii_tokens(text: str, *, exclude: set[str] | None = None) -> tupl
             or cleaned in excl
             or cleaned.isdigit()
             or _DATE_STAMP_RE.fullmatch(cleaned)
+            or _is_hex_hash(cleaned)
         ):
             continue
         normal.add(cleaned)
@@ -623,6 +650,7 @@ def _extract_ascii_tokens(text: str, *, exclude: set[str] | None = None) -> tupl
                     and part not in excl
                     and not part.isdigit()
                     and not _DATE_STAMP_RE.fullmatch(part)
+                    and not _is_hex_hash(part)
                 ):
                     normal.add(part)
                     if len(part) >= 4 and _is_tech_entity(part):

@@ -15,7 +15,7 @@ from agent_brain.core.env import RuntimeEnv
 
 class TestRecall(unittest.TestCase):
     def test_trivial_prompt_filter(self) -> None:
-        for text in ("", "   ", "ok", "好的", "开始吧", "push下吧", "/compact", "继续。"):
+        for text in ("", "   ", "ok", "好的", "开始吧", "push下吧", "/compact", "继续。", "hello", "Hello!", "hi", "你好", "在吗？"):
             self.assertTrue(recall.is_trivial_prompt(text), f"expected trivial: {text!r}")
         for text in ("fix webkitgtk portal css", "帮我排查 glibc 2.31 兼容性", "bwrap"):
             self.assertFalse(recall.is_trivial_prompt(text), f"expected non-trivial: {text!r}")
@@ -100,6 +100,35 @@ class TestRecall(unittest.TestCase):
             ):
                 res = recall.recall_observations(routine, cwd=ws_a, allow_sync=False, env=env, cfg=cfg)
                 self.assertEqual(res.hits, [], f"unexpected hits for routine prompt {routine!r}: {res.hits}")
+
+    def test_greetings_host_agent_names_and_uuids_do_not_cause_lexical_noise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = RuntimeEnv.for_root(root)
+            cfg = AppConfig()
+            data_dir = cfg.storage.resolved_data_dir(env)
+            vault.ensure_vault(data_dir, env)
+
+            playbook = data_dir / "memory" / "playbooks" / "go-and-omp.md"
+            playbook.parent.mkdir(parents=True, exist_ok=True)
+            playbook.write_text(
+                "# Notes\n## Observations\n"
+                "- [binary-size] Build hello baseline binary with -s -w\n"
+                "- [omp-gui] Legacy omp client requires glibc 2.28 compatibility shim\n"
+                "- [release] Commit 79d87ed fixed mnemopi batch size\n",
+                encoding="utf-8",
+            )
+
+            for noisy in (
+                "hello",
+                "say hello",
+                "看下这个omp会话： 01a25e9a-3703-770f-b6b2-78e244d40e38 与 commit 79d87ed",
+            ):
+                res = recall.recall_observations(noisy, cwd=root, allow_sync=False, env=env, cfg=cfg)
+                self.assertEqual(res.hits, [], f"unexpected lexical hits for {noisy!r}: {res.hits}")
+
+            res_real = recall.recall_observations("omp client glibc 2.28 issue", cwd=root, allow_sync=False, env=env, cfg=cfg)
+            self.assertTrue(any("glibc 2.28" in h.content for h in res_real.hits), res_real.hits)
 
     def test_scoped_isolation_and_cross_project_rare_term_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
