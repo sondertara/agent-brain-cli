@@ -46,6 +46,8 @@ bash install.sh
 agent-brain doctor
 ```
 
+> **从 v1 迁移内网存量 `~/agent-brain` 资产**：离线包根目录自带 [V2_MIGRATION_FOR_AGENTS.md](docs/V2_MIGRATION_FOR_AGENTS.md)，可直接交给内网 Coding Agent 按步骤清理旧 `llama-embed` 残留、补齐 `aliases:`/`kw:` 与双向 `[[wikilink]]`、压缩超长 `pitfalls.md` 并完成全项核验。
+
 ## 3. CLI 命令速查
 
 ```bash

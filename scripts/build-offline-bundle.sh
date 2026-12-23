@@ -60,7 +60,8 @@ chmod 0755 "$STAGE/bin/agent-brain"
 file "$STAGE/bin/agent-brain"
 ls -lh "$STAGE/bin/agent-brain"
 
-echo "==> [2/3] Generating offline install.sh, uninstall.sh, doctor.sh, README.md"
+echo "==> [2/3] Generating offline install.sh, uninstall.sh, doctor.sh, README.md, V2_MIGRATION_FOR_AGENTS.md"
+cp -f "$REPO_DIR/docs/V2_MIGRATION_FOR_AGENTS.md" "$STAGE/V2_MIGRATION_FOR_AGENTS.md"
 cat > "$STAGE/install.sh" <<'INSTALL_EOF'
 #!/usr/bin/env bash
 # Air-gapped offline installer & uninstaller for Agent Brain v2.
@@ -220,6 +221,7 @@ cat > "$STAGE/README.md" <<'README_EOF'
 零外部依赖的纯静态单二进制离线包（`CGO_ENABLED=0`，内嵌纯 Go SQLite FTS5，无需 Python、无需 `llama-server`、无 glibc 版本门槛）：
 - `bin/agent-brain`（静态可执行文件，支持麒麟 V10 / glibc 2.31 及任意 Linux 发行版）
 - `install.sh` / `uninstall.sh` / `doctor.sh` / `SHA256SUMS`
+- `V2_MIGRATION_FOR_AGENTS.md`（供内网 Agent 直接执行的 v1 → v2 宿主清理与 `~/agent-brain` 资产转换手册）
 
 ## 1. 离线安装与体检
 ```bash
@@ -232,7 +234,13 @@ agent-brain doctor
 - `--data-dir <path>`：自定义纯文本记忆与 Skill 数据仓路径（默认 `~/agent-brain`）
 - `--agents antigravity,claude`：仅接入指定 Agent
 
-## 2. 卸载
+## 2. 内网存量 `~/agent-brain` 资产转换（交给 Agent 执行）
+若内网机器原本跑过 v1，可直接把随包附带的 `V2_MIGRATION_FOR_AGENTS.md` 交给任意已接入的 Coding Agent 执行：
+```text
+请阅读 agent-brain-bundle/V2_MIGRATION_FOR_AGENTS.md，按 Step 1 到 Step 5 逐步检查并转换本机环境与 ~/agent-brain 记忆资产，完成后给出核验结果。
+```
+
+## 3. 卸载
 ```bash
 # 默认保留 ~/agent-brain 纯文本数据仓，并将用户自定义全局 Skill 实体拷贝回标准目录
 bash uninstall.sh
@@ -245,7 +253,7 @@ README_EOF
 echo "==> [3/3] Generating SHA256SUMS and packing $OUTPUT"
 (
   cd "$STAGE"
-  sha256sum bin/agent-brain install.sh uninstall.sh doctor.sh > SHA256SUMS
+  sha256sum bin/agent-brain install.sh uninstall.sh doctor.sh V2_MIGRATION_FOR_AGENTS.md > SHA256SUMS
 )
 mkdir -p "$(dirname "$OUTPUT")"
 tar -czf "$OUTPUT" -C "$WORK_DIR" agent-brain-bundle
