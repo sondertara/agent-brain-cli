@@ -80,9 +80,11 @@ jobs:
           (cd "$STAGE" && bash install.sh)
           "$HOME/.local/bin/agent-brain" doctor
           "$HOME/.local/bin/agent-brain" status
-          echo '{}' | "$HOME/.local/bin/agent-brain" hook session-start --harness antigravity | grep -q "l0-l1-static"
-          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
-            | "$HOME/.local/bin/agent-brain" mcp | grep -q "memory_supersede"
+          HOOK_OUT="$(echo '{}' | "$HOME/.local/bin/agent-brain" hook session-start --harness antigravity)"
+          grep -q "l0-l1-static" <<< "$HOOK_OUT"
+          MCP_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$HOME/.local/bin/agent-brain" mcp)"
+          grep -q "memory_supersede" <<< "$MCP_OUT"
+          test -f "$STAGE/V2_MIGRATION_FOR_AGENTS.md"
           (cd "$STAGE" && bash uninstall.sh)
 
       - name: Publish GitHub Release
