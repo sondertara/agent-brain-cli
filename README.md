@@ -36,11 +36,11 @@ agent-brain doctor
 agent-brain uninstall
 ```
 
-### 内网离线一键部署包（~3-4 MB）
+### 内网离线一键部署包（~3.4 MB）
 
 ```bash
-sha256sum -c agent-brain-bundle-*.tar.gz.sha256
-tar -xzf agent-brain-bundle-*.tar.gz
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf agent-brain-bundle-linux-amd64.tar.gz
 cd agent-brain-bundle
 bash install.sh
 agent-brain doctor
