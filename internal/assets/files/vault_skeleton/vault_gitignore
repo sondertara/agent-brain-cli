@@ -1,0 +1,13 @@
+# Pure-text vault only — never commit databases, secrets, or caches.
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+*.key
+*.pem
+*.cred
+*.tar.gz
+.DS_Store

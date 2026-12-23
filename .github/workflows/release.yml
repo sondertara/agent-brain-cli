@@ -1,4 +1,4 @@
-name: Release Offline Bundle
+name: Release
 
 on:
   push:
@@ -7,27 +7,29 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach the offline bundle to"
+        description: "Release tag to build and attach static binaries & offline bundles to"
         required: true
-        default: "v0.1.0"
+        default: "v2.0.0"
 
 permissions:
   contents: write
 
 jobs:
-  release-bundle:
+  release:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
+          go-version-file: go.mod
 
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -t . -v
+      - name: Run vet & race tests
+        run: |
+          go vet ./...
+          go test -race ./...
 
-      - name: Determine release tag & bundle filename
+      - name: Determine release tag
         id: meta
         shell: bash
         run: |
@@ -36,52 +38,52 @@ jobs:
             TAG="${{ inputs.tag }}"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "bundle=dist/agent-brain-bundle-${TAG}-linux-x86_64.tar.gz" >> "$GITHUB_OUTPUT"
 
-      - name: Build air-gapped offline bundle
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          bash scripts/build-offline-bundle.sh \
-            --download-embed \
-            --output "${{ steps.meta.outputs.bundle }}"
-
-      - name: Smoke-test offline bundle in isolated HOME
+      - name: Build static binaries & offline bundles (linux/amd64 & linux/arm64)
         shell: bash
         run: |
           set -euo pipefail
-          BUNDLE_ABS="$(readlink -f "${{ steps.meta.outputs.bundle }}")"
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist
+          for ARCH in amd64 arm64; do
+            BIN="dist/agent-brain-linux-${ARCH}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" \
+              go build -trimpath -ldflags="-s -w" -o "$BIN" ./cmd/agent-brain
+            file "$BIN" | grep -q "statically linked"
+            (cd dist && sha256sum "$(basename "$BIN")" > "$(basename "$BIN").sha256")
+
+            bash scripts/build-offline-bundle.sh \
+              --arch "$ARCH" \
+              --output "dist/agent-brain-bundle-${TAG}-linux-${ARCH}.tar.gz"
+          done
+          ls -lh dist/
+
+      - name: Smoke-test linux/amd64 offline bundle in isolated HOME
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          BUNDLE_ABS="$(readlink -f "dist/agent-brain-bundle-${TAG}-linux-amd64.tar.gz")"
           WORK="$(mktemp -d)"
           CI_HOME="$(mktemp -d)"
-          EMBED_PID=""
-          cleanup() {
-            [[ -n "$EMBED_PID" ]] && kill "$EMBED_PID" >/dev/null 2>&1 || true
-            rm -rf "$WORK" "$CI_HOME"
-          }
-          trap cleanup EXIT
+          trap 'rm -rf "$WORK" "$CI_HOME"' EXIT
 
           tar -xzf "$BUNDLE_ABS" -C "$WORK"
           STAGE="$WORK/agent-brain-bundle"
           (cd "$STAGE" && sha256sum -c SHA256SUMS)
 
-          bash "$STAGE/run-embed.sh" >/tmp/llama-ci.log 2>&1 &
-          EMBED_PID=$!
-          for _ in $(seq 1 120); do
-            if curl -fsS http://127.0.0.1:38080/health >/dev/null 2>&1; then
-              break
-            fi
-            sleep 0.5
-          done
-          curl -fsS http://127.0.0.1:38080/health
-
-          unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME
+          unset AGENT_BRAIN_DATA_DIR XDG_DATA_HOME XDG_CONFIG_HOME XDG_STATE_HOME
           export HOME="$CI_HOME"
           export PATH="$CI_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
           mkdir -p "$HOME/.gemini/config" "$HOME/.claude"
 
-          (cd "$STAGE" && bash install.sh --no-service)
+          (cd "$STAGE" && bash install.sh)
           "$HOME/.local/bin/agent-brain" doctor
-          (cd "$STAGE" && bash uninstall.sh --no-service)
+          "$HOME/.local/bin/agent-brain" status
+          echo '{}' | "$HOME/.local/bin/agent-brain" hook session-start --harness antigravity | grep -q "l0-l1-static"
+          printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' \
+            | "$HOME/.local/bin/agent-brain" mcp | grep -q "memory_supersede"
+          (cd "$STAGE" && bash uninstall.sh)
 
       - name: Publish GitHub Release
         env:
@@ -89,36 +91,48 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${{ steps.meta.outputs.tag }}"
-          BUNDLE="${{ steps.meta.outputs.bundle }}"
-          SHA="${BUNDLE}.sha256"
           NOTES_FILE="$(mktemp)"
-          sed 's/^          //' > "$NOTES_FILE" <<EOF
+          cat > "$NOTES_FILE" <<EOF
           # agent-brain ${TAG}
 
-          轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + \`Qwen3-Embedding-0.6B\` + 纯文本 Data Vault + \`SessionStart\` Hook**）。
+          零外部依赖的纯 Go 静态单二进制多 Agent 记忆与 Skill 治理 CLI（**L0/L1/L2 三层架构 + 内嵌 SQLite FTS5 + 5 工具 MCP + 跨宿主 L2 会话归档**）。
 
-          ## 在线一键安装 / 升级 / 卸载
+          - 零 Python / 零 `llama-server` / 零 glibc 版本限制（`CGO_ENABLED=0` 静态编译，麒麟 V10 开箱即用）
+          - 仅 `SessionStart` 一次性注入 L0 热缓存 + L1 高嗅觉索引，100% 保护 Prompt Cache，彻底消除逐轮盲注误召回
+
+          ## 在线一键安装 / 卸载
           \`\`\`bash
           curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | bash
           agent-brain doctor
 
-          agent-brain update
           curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | bash -s -- --uninstall
           \`\`\`
 
-          ## 内网离线一键部署包（GitHub Actions 自动构建）
+          ## 内网离线一键部署包（~3-4 MB）
           \`\`\`bash
-          sha256sum -c $(basename "$SHA")
-          tar -xzf $(basename "$BUNDLE")
+          sha256sum -c agent-brain-bundle-${TAG}-linux-amd64.tar.gz.sha256
+          tar -xzf agent-brain-bundle-${TAG}-linux-amd64.tar.gz
           cd agent-brain-bundle && bash install.sh
           agent-brain doctor
           \`\`\`
           EOF
+          sed -i 's/^          //' "$NOTES_FILE"
+
+          ASSETS=(
+            "dist/agent-brain-linux-amd64"
+            "dist/agent-brain-linux-amd64.sha256"
+            "dist/agent-brain-linux-arm64"
+            "dist/agent-brain-linux-arm64.sha256"
+            "dist/agent-brain-bundle-${TAG}-linux-amd64.tar.gz"
+            "dist/agent-brain-bundle-${TAG}-linux-amd64.tar.gz.sha256"
+            "dist/agent-brain-bundle-${TAG}-linux-arm64.tar.gz"
+            "dist/agent-brain-bundle-${TAG}-linux-arm64.tar.gz.sha256"
+          )
 
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$BUNDLE" "$SHA" --repo "${{ github.repository }}" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --repo "${{ github.repository }}" --clobber
           else
-            gh release create "$TAG" "$BUNDLE" "$SHA" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --repo "${{ github.repository }}" \
               --title "$TAG" \
               --notes-file "$NOTES_FILE"

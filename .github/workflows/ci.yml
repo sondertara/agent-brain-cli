@@ -11,12 +11,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.12"
+          go-version-file: go.mod
 
-      - name: Run unit tests
-        run: python3 -m unittest discover -s tests -t . -v
+      - name: Go vet & race tests
+        run: |
+          go vet ./...
+          go test -race -v ./...
+
+      - name: Verify static CGO_ENABLED=0 build
+        run: |
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/agent-brain ./cmd/agent-brain
+          file dist/agent-brain | grep -q "statically linked"
+          ls -lh dist/agent-brain
 
       - name: Check shell script syntax
         run: bash -n install.sh scripts/build-offline-bundle.sh

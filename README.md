@@ -1,36 +1,42 @@
-# agent-brain-cli
+# agent-brain-cli (v2)
 
-轻量、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI（**Basic Memory + 本地 `Qwen3-Embedding-0.6B` + 纯文本 Data Vault + 两阶段作用域混合召回 Hook**）。
+零依赖、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI —— **纯 Go 静态单二进制（`CGO_ENABLED=0`） + L0/L1/L2 三层记忆架构 + 内嵌 SQLite FTS5 + 跨宿主 L2 会话归档 + 5 工具 stdio MCP**。
 
-## 1. 架构特点
+## 1. 核心架构（L0 / L1 / L2）
 
-- **代码与数据彻底分离**：
-  - 本仓库只放工具源码，安装到 `~/.local/share/agent-brain/venv` 并暴露唯一命令 `~/.local/bin/agent-brain`；
-  - 个人记忆与跨项目自定义 Skill 存在独立的纯文本数据仓 `storage.data_dir`（默认 `~/agent-brain`），可直接推私有 Git 跨设备同步，零工具脚本污染。
-- **内置元技能 vs 用户 Skill 隔离**：
-  - 5 个内置元技能释放到 `~/.local/share/agent-brain/builtin-skills/`，卸载时自动清理；
-  - `<data_dir>/skills/` 中的用户自建通用 Skill 软链至 `~/.agents/skills/` 等目录，卸载时默认**实体还原**（`materialize`）回标准目录，零数据丢失。
-- **非 Git / 中文目录 / 子目录兼容**：`agent-brain project init` 通过 `~/.local/state/agent-brain/projects.json` 做最长路径前缀绑定，不向目标项目写任何隐藏空目录。
+- **单静态二进制（~7.7 MB）**：纯 Go 编译（内嵌 `modernc.org/sqlite` FTS5），零 Python 依赖、零 `llama-server` 常驻内存、零 glibc 版本门槛（麒麟 V10 / glibc 2.31 开箱即用）。
+- **L0 热缓存 + L1 高嗅觉索引（仅 `SessionStart` 一次性注入，`<10ms`）**：
+  - 彻底移除逐轮盲注 Hook（`PreInvocation` / `UserPromptSubmit` / `prompt-submit`），**100% 保护 Prompt Cache**，彻底杜绝大段代码粘贴触发误召回。
+  - L0 仅包含：`core/profile.md` + 命中当前工作区文件的 domain 卡片 + 当前活跃项目 `pitfalls.md`（自动附带 Git 代码锚点过期检测 `⚠ anchor ... modified`）。
+  - L1 仅包含未加载领域卡片、Playbook 标题/标签及跨项目目录的一行索引，供 Agent 按需精准拉取。
+- **L2 跨宿主无损会话归档**：增量索引本机 Antigravity、OMP、OpenCode v2 SQLite、Claude Code 原始会话到衍生索引 `~/.local/state/agent-brain/index.db`，随时重建不污染纯文本数据仓。
+- **内置记忆治理机制**：
+  - **Memory Defense**：写入时硬拦截私钥、API Key、Token 与内联凭据；L2 会话入库时自动脱敏为 `[REDACTED:<rule>]`。
+  - **Supersession（演进取代）**：通过 `memory_supersede` / `agent-brain supersede` 标记旧观察为 `[superseded:<new_id> | rationale:...]`，默认检索和 L0 注入自动隐藏旧结论并保留历史谱系。
+  - **Git Code-Anchor 过期检测**：观察附带 `anchor:<path>@<sha>` 时，`SessionStart` 批量比对 `git diff --name-only` 并标注潜在过期提醒。
+- **代码、索引与数据彻底分离**：
+  - 个人记忆与自定义跨项目 Skill 存于纯文本数据仓 `storage.data_dir`（默认 `~/agent-brain`），可直接推私有 Git 同步；
+  - 衍生 FTS5 索引位于 `~/.local/state/agent-brain/index.db`；
+  - 5 个内置元技能释放至 `~/.local/share/agent-brain/builtin-skills/`，卸载时自动清理，用户自建 Skill 默认**实体还原**（`materialize`）。
 
-## 2. 安装、升级与卸载
+## 2. 安装与卸载
 
-### 在线一键安装与卸载（`curl | bash`）
+### 在线安装或本地源码安装
 
 ```bash
-# 一键安装（自动写入 ~/.config/agent-brain/config.toml 并接入所有本机 Agent）
+# 下载 GitHub Release 静态二进制并自动收敛本机 Agent 配置
 curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash
 agent-brain doctor
 
-# 日常原地升级（或指定 --repo-url / --ref）
-agent-brain update
+# 或从本地源码仓库构建安装
+bash install.sh
+agent-brain doctor
 
-# 一键卸载（即使本地已无可执行文件也支持自包含清理；用户自定义 Skill 默认实体还原）
-curl -fsSL https://raw.githubusercontent.com/sondertara/agent-brain-cli/main/install.sh | bash -s -- --uninstall
+# 卸载（默认保留 ~/agent-brain 纯文本数据仓，自定义 Skill 实体还原）
+agent-brain uninstall
 ```
 
-### 内网离线部署包（GitHub Release）
-
-从 [Releases](https://github.com/sondertara/agent-brain-cli/releases/tag/v0.1.0) 下载完整离线包（含 `Qwen3-Embedding-0.6B-Q8_0.gguf`、`llama-server`、`uv`、独立 `cpython-3.12` 与 149 个 `.whl`）：
+### 内网离线一键部署包（~3-4 MB）
 
 ```bash
 sha256sum -c agent-brain-bundle-*.tar.gz.sha256
@@ -38,55 +44,58 @@ tar -xzf agent-brain-bundle-*.tar.gz
 cd agent-brain-bundle
 bash install.sh
 agent-brain doctor
-
-# 后续版本离线原地升级
-agent-brain update --bundle /path/to/agent-brain-bundle-*.tar.gz
 ```
 
 ## 3. CLI 命令速查
 
 ```bash
-agent-brain status                                  # 快速只读概览（<0.2s）
-agent-brain doctor [--fix] [--reindex]              # 全链路体检；加 --fix 自动收敛/修复配置、软链与索引
-agent-brain config                                  # 打印 ~/.config/agent-brain/config.toml
-agent-brain config set storage.data_dir=~/notes/brain
-agent-brain config set embedding.model=... embedding.dimensions=768   # 修改后自动收敛生效（加 --no-apply 可仅保存）
-agent-brain project init [dir] [--slug <name>]      # 为 Git 或非 Git 目录绑定项目记忆
+agent-brain status                                  # 概览配置、L1/L2 索引量、已接入 Agent 与项目
+agent-brain doctor [--fix] [--reindex]              # 全链路体检；--fix 自动收敛配置、Hook、软链与索引
+agent-brain search "<query>" [--scope all|global|project|<slug>] [--explain] [--json]
+agent-brain write --file domains/go.md --category rule --content "..." [--anchor path@sha]
+agent-brain supersede --old-id <id> --content "..." --rationale "..."
+agent-brain sessions sync [--force]                 # 增量同步 4 宿主 L2 会话归档
+agent-brain sessions search "<query>" [--agent antigravity|omp|opencode|claude] [--project <slug>]
+agent-brain sessions read <session_id> [--from 0 --to 10]
+agent-brain project init [dir] [--slug <name>]      # 绑定 Git 或非 Git 目录
 agent-brain project list
 agent-brain project rm <slug-or-dir> [--purge]
-agent-brain recall "<query>" [--cwd <dir>] [--explain] # 按作用域与混合检索测试/召回观察条目
-agent-brain update [--bundle <tar.gz>] [--repo-url <url>] [--ref <rev>]  # 在线/离线原地升级
-agent-brain uninstall [--purge-data] [--remove-embed] [--unlink-skills]
+agent-brain config [show|path|set|edit]
+agent-brain mcp                                     # 启动 5 工具 stdio MCP 服务
+agent-brain uninstall [--purge-data] [--unlink-skills]
 ```
 
-## 4. 源码结构与测试
+## 4. MCP 工具集（`agent-brain mcp`）
+
+| 工具 | 作用 |
+| :--- | :--- |
+| `memory_search` | 检索 L1 精选记忆（CJK bigram + 代码标识符 FTS5 BM25，支持 scope 过滤与 `--explain`） |
+| `memory_write` | 写入原子观察（强制经过 Memory Defense 密钥/凭据拦截并同步索引） |
+| `memory_supersede` | 按 ID 取代过时观察，保留 `superseded` 谱系与 `rationale` |
+| `session_search` | 跨宿主检索 L2 历史会话（Antigravity / OMP / OpenCode v2 / Claude Code） |
+| `session_read` | 按 `session_id` 与 turn 范围分页读取 L2 原始会话全文 |
+
+## 5. 源码结构与测试
 
 ```text
-src/agent_brain/
-├── core/          # RuntimeEnv 依赖注入上下文与 FilePatcher 原子修补器
-├── backends/      # BasicMemoryClient 外部网关与 Embedding 探活
-├── recall.py      # 作用域过滤 + 向量/词法混合召回 + 后台脏索引同步
-├── hook.py        # 两阶段 Hook：SessionStart 基线 + 首轮提问增量召回
-├── integrations/  # 6 宿主 Adapter (Antigravity/Claude/Cursor/OMP/Codex/OpenCode v1 & v2) + SkillManager
-└── assets/        # builtin_skills / plugins / project_templates / rules / systemd / vault_skeleton
+cmd/agent-brain/        # CLI 入口（含灵活参数排序解析与 SessionStart hook 子命令）
+internal/
+├── assets/             # go:embed 规则模板、5 内置元技能、OMP/OpenCode 插件、Vault 骨架
+├── brief/              # L0 热缓存 + L1 高嗅觉索引构建器与多宿主 Hook 输出格式
+├── config/             # XDG RuntimeEnv、TOML 配置、JSONC 解析与原子 FilePatcher
+├── defense/            # Memory Defense 敏感信息扫描、写拦截与 L2 脱敏
+├── doctor/             # Reconcile 收敛引擎、体检检查与安全卸载
+├── evals/              # 真实场景回归测试（防跨项目泄漏、Git 过期、L1/L2 闭环、MCP）
+├── index/              # 纯 Go SQLite FTS5 衍生索引 + 4 宿主 L2 流式解析器
+├── integrations/       # 6 宿主适配器（Antigravity/Claude/Cursor/OMP/Codex/OpenCode v1 & v2）+ SkillManager
+├── mcp/                # JSON-RPC 2.0 stdio MCP 服务（5 工具）
+├── project/            # 4 层项目解析器与目录绑定注册表
+├── tokenize/           # CJK bigram + camelCase/snake_case 代码分词器
+└── vault/              # Markdown/Frontmatter 解析、原子写入、Supersession 与 Git 锚点检查
 ```
 
 ```bash
-# 运行标准库单元测试（沙箱隔离，不触碰真实宿主配置）
-PYTHONPATH=src python3 -m unittest discover -s tests -v
-```
-
-## 5. 构建离线部署包（CI 自动发版 & 本地自用）
-
-- **GitHub Actions 自动构建**：推送 `v*` 标签（或在 Actions 页面手动触发 `Release Offline Bundle`），云端 Runner 会自动执行 `--download-embed` 打包、沙箱端到端 `doctor` 冒烟验证，并将离线包与 `.sha256` 发布至 GitHub Release。
-- **本地打包自用 / 内网拷贝**：
-
-```bash
-# 使用本机已有 embed 包
-bash scripts/build-offline-bundle.sh \
-  --embed-bundle /path/to/omp-embed-bundle-20261127.tar.gz \
-  --output /path/to/agent-brain-bundle.tar.gz
-
-# 或在线自动拉取 llama.cpp 与 Qwen3-Embedding-0.6B-Q8_0.gguf
-bash scripts/build-offline-bundle.sh --download-embed --output /path/to/agent-brain-bundle.tar.gz
+go vet ./...
+go test -race -v ./...
+bash scripts/build-offline-bundle.sh --arch amd64
 ```
