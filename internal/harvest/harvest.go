@@ -105,6 +105,18 @@ type FrictionSession struct {
 	PitfallsUpdatedAfter bool     `json:"pitfalls_updated_after"`
 }
 
+// SessionContrast compares recurring command stems between high-error and clean sessions
+// within the same project (inspired by Hatchery RLM positive-vs-negative contrasts).
+type SessionContrast struct {
+	Project         string   `json:"project"`
+	ErrorSessions   int      `json:"error_sessions"`
+	CleanSessions   int      `json:"clean_sessions"`
+	ErrorOnlyStems  []string `json:"error_only_stems,omitempty"`
+	CleanOnlyStems  []string `json:"clean_only_stems,omitempty"`
+	ErrorSessionIDs []string `json:"error_session_ids,omitempty"`
+	CleanSessionIDs []string `json:"clean_session_ids,omitempty"`
+}
+
 // PruneSuggestion flags idle/zero-load or playbook-overlapping skills for review.
 type PruneSuggestion struct {
 	SkillName string `json:"skill_name"`
@@ -138,6 +150,7 @@ type Report struct {
 	WorkflowCandidates   []WorkflowCandidate    `json:"workflow_candidates,omitempty"`
 	CorrectionCandidates []CorrectionCandidate  `json:"correction_candidates,omitempty"`
 	HighFrictionSessions []FrictionSession      `json:"high_friction_sessions,omitempty"`
+	SessionContrasts     []SessionContrast      `json:"session_contrasts,omitempty"`
 	SkillHygiene         SkillHygieneReport     `json:"skill_hygiene"`
 }
 
@@ -220,9 +233,11 @@ var metaSkills = map[string]bool{
 }
 
 var (
-	hardRuleRe = regexp.MustCompile(`(?i)(?:不要再|别再|以后都|以后统一|统一用|直接去掉|全部去掉|严禁|禁止|一律|永远不要|never use|always use|stop using|don'?t use)`)
-	pivotRe    = regexp.MustCompile(`(?i)(?:我建议是|我建议把|直接换成|统一改用|不要用|别用|直接替换|只保留.{0,12}版本|instead of)`)
-	questionRe = regexp.MustCompile(`(?:[?？]\s*$|吗\s*$|呢\s*$|要不要|有没有必要|有必要.*吗|还是维持|是否需要|应该要.*了吧|可不可以|行不行|怎么|为什么|为啥)`)
+	hardRuleRe      = regexp.MustCompile(`(?i)(?:不要再|别再|以后都|以后统一|统一用|直接去掉|全部去掉|严禁|禁止|一律|永远不要|never use|always use|stop using|don'?t use)`)
+	pivotRe         = regexp.MustCompile(`(?i)(?:我建议是|我建议把|直接换成|统一改用|不要用|别用|直接替换|只保留.{0,12}版本|instead of)`)
+	wrapUpStyleRe   = regexp.MustCompile(`(?i)(?:顺便|下次|以后|后面按|后面统一|后面默认|往后|惯例|习惯|记住|统一按|保持这个|记得把|默认用|默认按|for future|next time|from now on|always remember|by default|going forward)`)
+	wrapUpActionRe  = regexp.MustCompile(`(?i)(?:^\s*(?:提交吧|推送吧|push|commit|合并吧|发版吧|继续吧|好的|可以|没问题|按推荐|看下效果|先这样)|^(?:帮我|请)?(?:直接)?\s*(?:git\s+)?(?:commit|push))`)
+	questionRe      = regexp.MustCompile(`(?:[?？]\s*$|吗\s*$|呢\s*$|要不要|有没有必要|有必要.*吗|还是维持|是否需要|应该要.*了吧|可不可以|行不行|怎么|为什么|为啥)`)
 	uiErrRe    = regexp.MustCompile(`(?:页面：|报错截图|错误如下|Exception|Traceback|不允许使用|安全政策)`)
 	noiseReqRe = regexp.MustCompile(`(?i)(?:^#\s*任务交接|^<SYSTEM_MESSAGE>|agent-brain|agent brain|更新.*记忆|沉淀.*记忆|/learn|把这个卸载|帮我卸载)`)
 	codeBlkRe  = regexp.MustCompile("(?s)```.*?```")
@@ -302,6 +317,9 @@ func Run(st *index.Store, cfg config.AppConfig, env *config.RuntimeEnv, opts Opt
 	// 4. High-Friction Resolved Debug Sessions missing pitfall updates
 	frictions := mineHighFriction(sessions, dataDir)
 
+	// 5. Positive vs. Negative Session Contrasts (per-project stem diff)
+	contrasts := mineSessionContrasts(sessions)
+
 	if opts.MarkReviewed {
 		if err := MarkReviewed(st, now); err != nil {
 			return Report{}, err
@@ -319,6 +337,7 @@ func Run(st *index.Store, cfg config.AppConfig, env *config.RuntimeEnv, opts Opt
 		WorkflowCandidates:   workflows,
 		CorrectionCandidates: corrections,
 		HighFrictionSessions: frictions,
+		SessionContrasts:     contrasts,
 		SkillHygiene:         hygiene,
 	}, nil
 }
@@ -669,7 +688,19 @@ func mineCorrections(sessions []index.HarvestSession, obsList []index.ActiveObsS
 		if bucket == "" {
 			bucket = "global"
 		}
-		for _, turn := range s.Turns {
+		// Track trailing user turn indices so wrap-up style preferences are captured.
+		var userTurnPos []int
+		for i, t := range s.Turns {
+			if t.Role == "user" {
+				userTurnPos = append(userTurnPos, i)
+			}
+		}
+		wrapUpStartIdx := -1
+		if len(userTurnPos) >= 2 && s.TurnCount >= 4 {
+			cut := max(0, len(userTurnPos)-3)
+			wrapUpStartIdx = userTurnPos[cut]
+		}
+		for i, turn := range s.Turns {
 			if turn.Role != "user" {
 				continue
 			}
@@ -684,6 +715,7 @@ func mineCorrections(sessions []index.HarvestSession, obsList []index.ActiveObsS
 			if hasLargeCodeBlock(txt, 300) {
 				continue
 			}
+			isWrapUp := wrapUpStartIdx >= 0 && i >= wrapUpStartIdx
 			score := 0
 			var signals []string
 			if hardRuleRe.MatchString(txt) {
@@ -693,6 +725,14 @@ func mineCorrections(sessions []index.HarvestSession, obsList []index.ActiveObsS
 			if pivotRe.MatchString(txt) {
 				score += 2
 				signals = append(signals, "pivot")
+			}
+			if isWrapUp && wrapUpStyleRe.MatchString(txt) && !wrapUpActionRe.MatchString(txt) {
+				if score == 0 {
+					score += 2
+				} else {
+					score++
+				}
+				signals = append(signals, "wrap-up-style")
 			}
 			if score < 2 {
 				continue
@@ -834,6 +874,86 @@ func mineHighFriction(sessions []index.HarvestSession, dataDir string) []Frictio
 			return si > sj
 		}
 		return out[i].TurnCount > out[j].TurnCount
+	})
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
+}
+
+func mineSessionContrasts(sessions []index.HarvestSession) []SessionContrast {
+	type bucket struct {
+		errIDs   []string
+		cleanIDs []string
+		errFreq  map[string]int
+		clnFreq  map[string]int
+	}
+	groups := make(map[string]*bucket)
+	for _, s := range sessions {
+		if s.ProjectSlug == "" || len(s.Telemetry.CmdStems) == 0 {
+			continue
+		}
+		b := groups[s.ProjectSlug]
+		if b == nil {
+			b = &bucket{errFreq: make(map[string]int), clnFreq: make(map[string]int)}
+			groups[s.ProjectSlug] = b
+		}
+		if s.Telemetry.ToolErrors >= 2 {
+			b.errIDs = append(b.errIDs, s.SessionID)
+			for _, st := range s.Telemetry.CmdStems {
+				b.errFreq[st]++
+			}
+		} else if s.Telemetry.ToolErrors == 0 {
+			b.cleanIDs = append(b.cleanIDs, s.SessionID)
+			for _, st := range s.Telemetry.CmdStems {
+				b.clnFreq[st]++
+			}
+		}
+	}
+
+	rankOnly := func(a, b map[string]int) []string {
+		var cands []string
+		for stem := range a {
+			if b[stem] == 0 {
+				cands = append(cands, stem)
+			}
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			if a[cands[i]] != a[cands[j]] {
+				return a[cands[i]] > a[cands[j]]
+			}
+			return cands[i] < cands[j]
+		})
+		return limitStrings(cands, 5)
+	}
+
+	var out []SessionContrast
+	for proj, b := range groups {
+		if len(b.errIDs) == 0 || len(b.cleanIDs) == 0 {
+			continue
+		}
+		errOnly := rankOnly(b.errFreq, b.clnFreq)
+		clnOnly := rankOnly(b.clnFreq, b.errFreq)
+		if len(errOnly) == 0 && len(clnOnly) == 0 {
+			continue
+		}
+		out = append(out, SessionContrast{
+			Project:         proj,
+			ErrorSessions:   len(b.errIDs),
+			CleanSessions:   len(b.cleanIDs),
+			ErrorOnlyStems:  errOnly,
+			CleanOnlyStems:  clnOnly,
+			ErrorSessionIDs: limitStrings(b.errIDs, 3),
+			CleanSessionIDs: limitStrings(b.cleanIDs, 3),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ti := out[i].ErrorSessions + out[i].CleanSessions
+		tj := out[j].ErrorSessions + out[j].CleanSessions
+		if ti != tj {
+			return ti > tj
+		}
+		return out[i].Project < out[j].Project
 	})
 	if len(out) > 5 {
 		out = out[:5]
@@ -1124,6 +1244,18 @@ func FormatReport(r Report) string {
 	}
 	for _, p := range h.PruneOrMerge {
 		fmt.Fprintf(&b, "  [advisory] %s (%s, loads=%d): %s\n", p.SkillName, p.Kind, p.LoadCount, p.Reason)
+	}
+	if len(r.SessionContrasts) > 0 {
+		fmt.Fprintf(&b, "\n== 6. Positive vs. Negative Session Contrasts: %d ==\n", len(r.SessionContrasts))
+		for _, sc := range r.SessionContrasts {
+			fmt.Fprintf(&b, "  - %s (err=%d vs clean=%d)\n", sc.Project, sc.ErrorSessions, sc.CleanSessions)
+			if len(sc.ErrorOnlyStems) > 0 {
+				fmt.Fprintf(&b, "      error_only: %v\n", sc.ErrorOnlyStems)
+			}
+			if len(sc.CleanOnlyStems) > 0 {
+				fmt.Fprintf(&b, "      clean_only: %v\n", sc.CleanOnlyStems)
+			}
+		}
 	}
 	return b.String()
 }

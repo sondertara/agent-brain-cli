@@ -1,6 +1,6 @@
 # agent-brain-cli (v2)
 
-零依赖、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI —— **纯 Go 静态单二进制（`CGO_ENABLED=0`） + L0/L1/L2 三层记忆架构 + 内嵌 SQLite FTS5 + 跨宿主 L2 会话归档与动作遥测 + 6 工具 stdio MCP**。
+零依赖、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI —— **纯 Go 静态单二进制（`CGO_ENABLED=0`） + L0/L1/L2 三层记忆架构 + 内嵌 SQLite FTS5 + 跨宿主 L2 会话归档与动作遥测 + 7 工具 stdio MCP**。
 
 ## 1. 核心架构（L0 / L1 / L2）
 
@@ -59,12 +59,13 @@ agent-brain supersede --old-id <id> --content "..." --rationale "..."
 agent-brain sessions sync [--force]                 # 增量同步 4 宿主 L2 会话归档
 agent-brain sessions search "<query>" [--agent antigravity|omp|opencode|claude] [--project <slug>]
 agent-brain sessions read <session_id> [--from 0 --to 10]
+agent-brain sessions sql "<SELECT ...>" [--max-rows 50] [--json]
 agent-brain harvest [--days 14] [--project <slug>] [--include-covered] [--mark-reviewed] [--json]
 agent-brain project init [dir] [--slug <name>]      # 绑定 Git 或非 Git 目录
 agent-brain project list
 agent-brain project rm <slug-or-dir> [--purge]
 agent-brain config [show|path|set|edit]
-agent-brain mcp                                     # 启动 6 工具 stdio MCP 服务
+agent-brain mcp                                     # 启动 7 工具 stdio MCP 服务
 agent-brain uninstall [--purge-data] [--unlink-skills]
 ```
 
@@ -77,7 +78,8 @@ agent-brain uninstall [--purge-data] [--unlink-skills]
 | `memory_supersede` | 按 ID 取代过时观察，保留 `superseded` 谱系与 `rationale` |
 | `session_search` | 跨宿主检索 L2 历史会话（Antigravity / OMP / OpenCode v2 / Claude Code） |
 | `session_read` | 按 `session_id` 与 turn 范围分页读取 L2 原始会话全文 |
-| `harvest_candidates` | 零 LLM 挖掘 L2 会话与动作遥测（Skill 失败修补、Negative-Delta 门控工作流候选、规则纠偏与僵尸技能剪枝建议） |
+| `session_sql` | 受限只读 SQL（`SELECT`/`WITH`/`EXPLAIN`，`mode=ro` + `query_only=ON` + 3s 超时与行数/字节上限），支持临时组合跨会话查询 |
+| `harvest_candidates` | 零 LLM 挖掘 L2 会话与动作遥测（Skill 失败修补、Negative-Delta 门控工作流候选、规则纠偏/收尾风格、正负会话对比与僵尸技能剪枝建议） |
 
 ## 5. 源码结构与测试
 
@@ -93,7 +95,7 @@ internal/
 ├── harvest/            # AutoDream 4 阶段 L2 巩固挖掘引擎（Tool-IDF、Negative-Delta、CODESKILL 修补）
 ├── index/              # 纯 Go SQLite FTS5 衍生索引 + 4 宿主 L2 流式解析器与动作遥测
 ├── integrations/       # 6 宿主适配器（Antigravity/Claude/Cursor/OMP/Codex/OpenCode v1 & v2）+ SkillManager
-├── mcp/                # JSON-RPC 2.0 stdio MCP 服务（6 工具）
+├── mcp/                # JSON-RPC 2.0 stdio MCP 服务（7 工具）
 ├── project/            # 4 层项目解析器与目录绑定注册表
 ├── tokenize/           # CJK bigram + camelCase/snake_case 代码分词器
 └── vault/              # Markdown/Frontmatter 解析、原子写入、Supersession 与 Git 锚点检查

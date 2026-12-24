@@ -15,10 +15,12 @@ description: Unified 4-phase consolidation skill (`Orient -> Gather Signal -> Co
 1. Review current `harvest_candidates` sections (or run `agent-brain status` / `agent-brain doctor`):
    - `skill_repairs`: skills loaded before tool errors/retries (`CODESKILL` reactive repair — **highest ROI**).
    - `workflow_candidates`: open-vocabulary recurring command clusters passing the Negative-Delta Gate.
-   - `correction_candidates`: novel explicit user rules/pivots with closest L1 match (`memory_write` vs `memory_supersede`).
+   - `correction_candidates`: novel explicit user rules/pivots (including trailing wrap-up style preferences) with closest L1 match (`memory_write` vs `memory_supersede`).
    - `high_friction_sessions`: multi-turn debug sessions resolved after errors whose `pitfalls.md` wasn't updated.
+   - `session_contrasts`: per-project command diffs between high-error (`tool_errors >= 2`) and clean (`tool_errors = 0`) sessions.
    - `skill_hygiene`: global skill budget (`<= 30`), 0-load vault skills, and Playbook/Skill overlap hints.
-2. Read the exact target Markdown notes or `SKILL.md` files before drafting edits.
+2. For ad-hoc cross-session investigations that fixed search misses (e.g., scanning trailing user wrap-up turns by phrasing style, or comparing error vs clean session tails), use `session_sql` (read-only `SELECT`/`WITH` over `index.db`); delegate large multi-slice scans to a host subagent or script to keep the root context compact.
+3. Read the exact target Markdown notes or `SKILL.md` files before drafting edits.
 
 ## 3. Phase 3 — Consolidate Memory (Facts, Rules, ADRs)
 

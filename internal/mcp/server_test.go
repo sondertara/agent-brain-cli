@@ -21,7 +21,7 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 
 	srv := NewServer(env, cfg)
 
-	// 1. Initialize + tools/list + memory_write + memory_search + secret block + harvest_candidates
+	// 1. Initialize + tools/list + memory_write + memory_search + secret block + harvest_candidates + session_sql (ok & rejected)
 	reqs := []map[string]any{
 		{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2024-11-05"}},
 		{"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -64,6 +64,20 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 				"arguments": map[string]any{"days": 14, "mark_reviewed": true},
 			},
 		},
+		{
+			"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+			"params": map[string]any{
+				"name":      "session_sql",
+				"arguments": map[string]any{"query": "SELECT file_path, category FROM memory_obs WHERE status = 'active' LIMIT 5"},
+			},
+		},
+		{
+			"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+			"params": map[string]any{
+				"name":      "session_sql",
+				"arguments": map[string]any{"query": "DELETE FROM memory_obs"},
+			},
+		},
 	}
 
 	var inBuf bytes.Buffer
@@ -78,11 +92,11 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
-	if len(lines) != 6 { // notification produces no response
-		t.Fatalf("expected 6 JSON-RPC responses, got %d:\n%s", len(lines), outBuf.String())
+	if len(lines) != 8 { // notification produces no response
+		t.Fatalf("expected 8 JSON-RPC responses, got %d:\n%s", len(lines), outBuf.String())
 	}
 
-	// Verify exactly 6 tools
+	// Verify exactly 7 tools
 	var listResp struct {
 		Result struct {
 			Tools []struct {
@@ -93,8 +107,8 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(listResp.Result.Tools) != 6 {
-		t.Fatalf("expected exactly 6 MCP tools, got %d: %+v", len(listResp.Result.Tools), listResp.Result.Tools)
+	if len(listResp.Result.Tools) != 7 {
+		t.Fatalf("expected exactly 7 MCP tools, got %d: %+v", len(listResp.Result.Tools), listResp.Result.Tools)
 	}
 
 	// Verify memory_search found the written note
@@ -110,5 +124,13 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	// Verify harvest_candidates returned report and set watermark
 	if strings.Contains(lines[5], `"isError":true`) || !strings.Contains(lines[5], "last_harvest_at") || !strings.Contains(lines[5], "skill_hygiene") {
 		t.Fatalf("expected valid harvest_candidates response with watermark, got: %s", lines[5])
+	}
+
+	// Verify session_sql read-only query succeeded and mutating SQL was rejected
+	if strings.Contains(lines[6], `"isError":true`) || !strings.Contains(lines[6], "domains/go.md") {
+		t.Fatalf("expected valid session_sql result containing domains/go.md, got: %s", lines[6])
+	}
+	if !strings.Contains(lines[7], `"isError":true`) {
+		t.Fatalf("expected session_sql to reject DELETE statement, got: %s", lines[7])
 	}
 }

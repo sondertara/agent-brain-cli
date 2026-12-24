@@ -35,7 +35,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// Server serves the 6-tool Agent Brain v2 MCP protocol over stdio.
+// Server serves the 7-tool Agent Brain v2 MCP protocol over stdio.
 type Server struct {
 	Env *config.RuntimeEnv
 	Cfg config.AppConfig
@@ -130,7 +130,7 @@ func (s *Server) handleRaw(raw []byte) *rpcResponse {
 					"name":    "agent-brain",
 					"version": config.Version,
 				},
-				"instructions": "L0/L1 memory baseline is injected at SessionStart. Use memory_search/session_search/session_read only when cross-project notes or archived L2 session details are needed; use memory_write/memory_supersede for durable rules, decisions, and pitfalls (secrets are blocked by Memory Defense); use harvest_candidates during /learn or periodic consolidation.",
+				"instructions": "L0/L1 memory baseline is injected at SessionStart. Use memory_search/session_search/session_read/session_sql only when cross-project notes or archived L2 session details are needed; use memory_write/memory_supersede for durable rules, decisions, and pitfalls (secrets are blocked by Memory Defense); use harvest_candidates during /learn or periodic consolidation.",
 			},
 		}
 	case "ping":
@@ -235,7 +235,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "harvest_candidates",
-			"description": "Deterministically mine L2 cross-agent sessions & telemetry (zero LLM) for post-skill error repairs (CODESKILL), recurring non-standard workflow candidates (SkillsBench Negative-Delta gated), novel user rules/pivots, high-friction debug sessions, and global skill hygiene/pruning advisories.",
+			"description": "Deterministically mine L2 cross-agent sessions & telemetry (zero LLM) for post-skill error repairs (CODESKILL), recurring non-standard workflow candidates (SkillsBench Negative-Delta gated), novel user rules/pivots (incl. wrap-up style), high-friction debug sessions, positive-vs-negative session contrasts, and global skill hygiene/pruning advisories.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -244,6 +244,19 @@ func toolDefinitions() []map[string]any {
 					"include_covered": map[string]any{"type": "boolean", "description": "Include already-covered workflows and rules (default false)"},
 					"mark_reviewed":   map[string]any{"type": "boolean", "description": "Advance last_harvest_at watermark to now after consolidation (default false)"},
 				},
+			},
+		},
+		{
+			"name":        "session_sql",
+			"description": "Run a restricted read-only SQL query (SELECT/WITH/EXPLAIN only; mode=ro + query_only=ON + 3s timeout) over the derived SQLite FTS5 index to compose ad-hoc cross-session retrieval algorithms (e.g., wrap-up style sweeps, pos/neg error contrasts). Tables: sessions(session_id,agent,title,cwd,project_slug,source_path,updated_at,turn_count), session_turns(session_id,turn_idx,role,created_at,content), session_telemetry(session_id,skills_loaded,cmd_stems,edited_dirs,tool_errors,post_skill_errors), sessions_fts(session_id,turn_idx,agent,project_slug,title_tok,content_tok), memory_obs(obs_id,file_path,scope,project_slug,title,tags,keywords,category,content,anchor,rests_on,status,superseded_by,rationale,line_num), note_links(src_file,dst_file).",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":     map[string]any{"type": "string", "description": "Single read-only SELECT/WITH/EXPLAIN SQL statement"},
+					"max_rows":  map[string]any{"type": "integer", "description": "Max rows returned (default 50, max 200)"},
+					"max_chars": map[string]any{"type": "integer", "description": "Max JSON output chars (default 16000, max 32000)"},
+				},
+				"required": []string{"query"},
 			},
 		},
 	}
@@ -475,6 +488,26 @@ func (s *Server) dispatchTool(name string, rawArgs json.RawMessage) (any, error)
 			Project:        args.Project,
 			IncludeCovered: args.IncludeCovered,
 			MarkReviewed:   args.MarkReviewed,
+		})
+
+	case "session_sql":
+		var args struct {
+			Query    string `json:"query"`
+			MaxRows  int    `json:"max_rows"`
+			MaxChars int    `json:"max_chars"`
+		}
+		if err := json.Unmarshal(rawArgs, &args); err != nil {
+			return nil, err
+		}
+		st, err := index.Open(s.Env.IndexDBFile())
+		if err != nil {
+			return nil, err
+		}
+		defer st.Close()
+		return st.QueryReadOnly(index.SQLQueryOpts{
+			Query:    args.Query,
+			MaxRows:  args.MaxRows,
+			MaxChars: args.MaxChars,
 		})
 
 	default:

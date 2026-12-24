@@ -795,7 +795,7 @@ func extractClaudeToolUses(raw json.RawMessage, tel *telemetryCollector) {
 			}
 		case "Skill":
 			if sk, ok := b.Input["skill"].(string); ok {
-				tel.RecordSkillRef(sk)
+				tel.RecordSkillID(sk)
 			}
 		case "Bash":
 			if c, ok := b.Input["command"].(string); ok {
@@ -831,7 +831,7 @@ func extractOpenCodeTools(raw json.RawMessage, tel *telemetryCollector) {
 		switch b.Name {
 		case "skill":
 			if id, ok := b.State.Input["id"].(string); ok {
-				tel.RecordSkillRef(id)
+				tel.RecordSkillID(id)
 			}
 		case "read":
 			if p, ok := b.State.Input["path"].(string); ok {

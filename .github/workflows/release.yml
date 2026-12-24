@@ -80,7 +80,9 @@ jobs:
           MCP_OUT="$(printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | "$HOME/.local/bin/agent-brain" mcp)"
           grep -q "memory_supersede" <<< "$MCP_OUT"
           grep -q "harvest_candidates" <<< "$MCP_OUT"
+          grep -q "session_sql" <<< "$MCP_OUT"
           "$HOME/.local/bin/agent-brain" harvest --days 7 >/dev/null
+          "$HOME/.local/bin/agent-brain" sessions sql --no-sync "SELECT COUNT(*) FROM sessions" >/dev/null
           test -f "$STAGE/V2_MIGRATION_FOR_AGENTS.md"
           (cd "$STAGE" && bash uninstall.sh)
 
@@ -94,7 +96,7 @@ jobs:
           cat > "$NOTES_FILE" <<EOF
           # agent-brain ${TAG}
 
-          零外部依赖的纯 Go 静态单二进制多 Agent 记忆与 Skill 治理 CLI（**L0/L1/L2 三层架构 + 内嵌 SQLite FTS5 + 6 工具 MCP + L2 动作遥测与确定性巩固挖掘**）。
+          零外部依赖的纯 Go 静态单二进制多 Agent 记忆与 Skill 治理 CLI（**L0/L1/L2 三层架构 + 内嵌 SQLite FTS5 + 7 工具 MCP + L2 动作遥测、只读 `session_sql` 与确定性巩固挖掘**）。
 
           - 零 Python / 零 `llama-server` / 零 glibc 版本限制（`CGO_ENABLED=0` 静态编译，麒麟 V10 开箱即用）
           - 仅 `SessionStart` 一次性注入 L0 热缓存 + L1 高嗅觉索引，100% 保护 Prompt Cache，彻底消除逐轮盲注误召回

@@ -74,7 +74,8 @@ func (tc *telemetryCollector) addSkill(slug string) {
 	tc.skillLoadStep[slug] = tc.opStep
 }
 
-// RecordSkillRef inspects a path, skill:// URI, or bare skill ID and records real skill loads.
+// RecordSkillRef inspects a file path or skill:// URI and records real skill loads.
+// Bare filenames (e.g. "go.mod" passed to a read tool) are intentionally ignored.
 func (tc *telemetryCollector) RecordSkillRef(raw string) {
 	s := strings.TrimSpace(strings.ReplaceAll(raw, `\`, "/"))
 	if s == "" {
@@ -100,9 +101,20 @@ func (tc *telemetryCollector) RecordSkillRef(raw string) {
 			strings.Contains(s, "/.cursor/skills/") {
 			tc.addSkill(m[1])
 		}
+	}
+}
+
+// RecordSkillID records a bare skill identifier from a dedicated Skill invocation tool.
+func (tc *telemetryCollector) RecordSkillID(id string) {
+	s := strings.TrimSpace(strings.ReplaceAll(id, `\`, "/"))
+	if s == "" {
 		return
 	}
-	if !strings.Contains(s, "/") && !strings.Contains(s, " ") && bareSkillIDRe.MatchString(s) {
+	if strings.Contains(s, "/") || strings.Contains(s, ":") {
+		tc.RecordSkillRef(s)
+		return
+	}
+	if bareSkillIDRe.MatchString(s) {
 		tc.addSkill(s)
 	}
 }

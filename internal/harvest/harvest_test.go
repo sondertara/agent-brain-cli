@@ -364,3 +364,95 @@ func TestHarvest_PostSkillErrorWindowAndSlugAndRoutineWithErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestHarvest_WrapUpStyleAndSessionContrasts(t *testing.T) {
+	root := t.TempDir()
+	env := config.ForRoot(root)
+	cfg := config.DefaultConfig()
+	dataDir := cfg.Storage.ResolvedDataDir(env)
+	_ = vault.EnsureVault(dataDir, false)
+	now := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+
+	repoDir := filepath.Join(root, "ws", "demo")
+	_ = os.MkdirAll(repoDir, 0o755)
+	_ = os.MkdirAll(env.StateDir(), 0o755)
+	regBytes, _ := json.Marshal(map[string]string{repoDir: "demo"})
+	_ = os.WriteFile(env.ProjectsFile(), regBytes, 0o644)
+
+	writeAgy := func(cid string, lines []map[string]any) {
+		p := filepath.Join(env.Home, ".gemini", "antigravity", "brain", cid, ".system_generated", "logs", "transcript.jsonl")
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		var b strings.Builder
+		for _, ln := range lines {
+			raw, _ := json.Marshal(ln)
+			b.Write(raw)
+			b.WriteByte('\n')
+		}
+		if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Negative session (2 tool errors) running `bash pack.sh` + `go test` and ending with a gentle wrap-up style preference.
+	writeAgy("s-neg", []map[string]any{
+		{"type": "SYSTEM_MESSAGE", "created_at": now.Add(-20 * time.Hour).Format(time.RFC3339), "content": "Workspace: " + repoDir},
+		{"type": "USER_INPUT", "created_at": now.Add(-20 * time.Hour).Format(time.RFC3339), "content": "<USER_REQUEST>开始修复打包脚本</USER_REQUEST>"},
+		{"type": "PLANNER_RESPONSE", "created_at": now.Add(-19 * time.Hour).Format(time.RFC3339), "content": "running", "tool_calls": []map[string]any{
+			{"name": "run_command", "args": map[string]any{"CommandLine": `"bash pack.sh && go test ./..."`}},
+		}},
+		{"type": "GENERIC", "created_at": now.Add(-19 * time.Hour).Format(time.RFC3339), "content": "Command exited with code 1."},
+		{"type": "GENERIC", "created_at": now.Add(-18 * time.Hour).Format(time.RFC3339), "content": "Command exited with code 1."},
+		{"type": "USER_INPUT", "created_at": now.Add(-17 * time.Hour).Format(time.RFC3339), "content": "<USER_REQUEST>顺便记住，后面脚本输出默认用 UTF-8 无 BOM 格式。</USER_REQUEST>"},
+		{"type": "PLANNER_RESPONSE", "created_at": now.Add(-17 * time.Hour).Format(time.RFC3339), "content": "好的"},
+		{"type": "USER_INPUT", "created_at": now.Add(-16 * time.Hour).Format(time.RFC3339), "content": "<USER_REQUEST>提交吧，顺便帮我推到远程分支</USER_REQUEST>"},
+	})
+
+	// Positive session (0 errors) running `bash verify.sh` + `go test`.
+	writeAgy("s-pos", []map[string]any{
+		{"type": "SYSTEM_MESSAGE", "created_at": now.Add(-10 * time.Hour).Format(time.RFC3339), "content": "Workspace: " + repoDir},
+		{"type": "USER_INPUT", "created_at": now.Add(-10 * time.Hour).Format(time.RFC3339), "content": "<USER_REQUEST>跑一下校验脚本</USER_REQUEST>"},
+		{"type": "PLANNER_RESPONSE", "created_at": now.Add(-9 * time.Hour).Format(time.RFC3339), "content": "running", "tool_calls": []map[string]any{
+			{"name": "run_command", "args": map[string]any{"CommandLine": `"bash verify.sh && go test ./..."`}},
+		}},
+		{"type": "GENERIC", "created_at": now.Add(-9 * time.Hour).Format(time.RFC3339), "content": "Command exited with code 0."},
+		{"type": "PLANNER_RESPONSE", "created_at": now.Add(-8 * time.Hour).Format(time.RFC3339), "content": "通过"},
+	})
+
+	cfg.Sessions.Sources = []string{"antigravity"}
+	st, err := index.Open(env.IndexDBFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.SyncSessions(cfg, env, true); err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := Run(st, cfg, env, Options{Days: 7, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify wrap-up style preference captured, action-only "提交吧" filtered out.
+	if len(rep.CorrectionCandidates) != 1 || !strings.Contains(rep.CorrectionCandidates[0].Text, "UTF-8") {
+		t.Fatalf("expected 1 wrap-up-style UTF-8 preference candidate, got %+v", rep.CorrectionCandidates)
+	}
+	hasStyle := false
+	for _, sg := range rep.CorrectionCandidates[0].Signals {
+		if sg == "wrap-up-style" {
+			hasStyle = true
+		}
+	}
+	if !hasStyle {
+		t.Fatalf("expected wrap-up-style signal tag, got %+v", rep.CorrectionCandidates[0].Signals)
+	}
+
+	// Verify positive-vs-negative contrast surfaced `bash pack.sh` vs `bash verify.sh`.
+	if len(rep.SessionContrasts) != 1 || rep.SessionContrasts[0].Project != "demo" {
+		t.Fatalf("expected 1 contrast for project demo, got %+v", rep.SessionContrasts)
+	}
+	sc := rep.SessionContrasts[0]
+	if !reflect.DeepEqual(sc.ErrorOnlyStems, []string{"bash pack.sh"}) || !reflect.DeepEqual(sc.CleanOnlyStems, []string{"bash verify.sh"}) {
+		t.Fatalf("unexpected contrast stems: err=%v clean=%v", sc.ErrorOnlyStems, sc.CleanOnlyStems)
+	}
+}

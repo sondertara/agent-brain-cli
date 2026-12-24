@@ -39,7 +39,7 @@ Commands:
   harvest     Mine L2 telemetry for skill repairs, recurring workflows, rules, & pruning (alias: distill)
   project     Manage project memory folders and local path bindings (init/list/rm)
   config      View or update ~/.config/agent-brain/config.toml (show/path/set/edit)
-  mcp         Run the 6-tool stdio MCP server
+  mcp         Run the 7-tool stdio MCP server
   uninstall   Surgically remove agent integrations and runtime (preserves vault by default)
 `, config.Version)
 }
@@ -330,7 +330,7 @@ func cmdSupersede(args []string, env *config.RuntimeEnv) int {
 
 func cmdSessions(args []string, env *config.RuntimeEnv) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage: agent-brain sessions <sync|search|read> [flags]")
+		fmt.Fprintln(os.Stderr, "Usage: agent-brain sessions <sync|search|read|sql> [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -435,6 +435,57 @@ func cmdSessions(args []string, env *config.RuntimeEnv) int {
 		fmt.Printf("Session %s (%s | proj=%s | total_turns=%d)\nTitle: %s\n", res.SessionID, res.Agent, orDash(res.ProjectSlug), res.TotalTurns, res.Title)
 		for _, t := range res.Turns {
 			fmt.Printf("\n--- Turn %d [%s] %s ---\n%s\n", t.TurnIdx, t.Role, t.CreatedAt, t.Content)
+		}
+		return 0
+
+	case "sql":
+		fs := flag.NewFlagSet("sessions sql", flag.ContinueOnError)
+		maxRows := fs.Int("max-rows", 50, "Max rows to return (max 200)")
+		maxChars := fs.Int("max-chars", 16000, "Max output characters (max 32000)")
+		noSync := fs.Bool("no-sync", false, "Skip incremental session sync before querying")
+		asJSON := fs.Bool("json", false, "Output JSON")
+		if err := parseFlexible(fs, rest); err != nil {
+			return 2
+		}
+		query := strings.TrimSpace(strings.Join(fs.Args(), " "))
+		if query == "" {
+			if stat, serr := os.Stdin.Stat(); serr == nil && (stat.Mode()&os.ModeCharDevice) == 0 {
+				if b, rerr := io.ReadAll(io.LimitReader(os.Stdin, 64*1024)); rerr == nil {
+					query = strings.TrimSpace(string(b))
+				}
+			}
+		}
+		if query == "" {
+			fmt.Fprintln(os.Stderr, "Usage: agent-brain sessions sql [flags] \"<SELECT ...>\"")
+			return 2
+		}
+		if !*noSync {
+			_, _ = st.SyncSessions(cfg, env, false)
+		}
+		res, err := st.QueryReadOnly(index.SQLQueryOpts{
+			Query:    query,
+			MaxRows:  *maxRows,
+			MaxChars: *maxChars,
+		})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return 1
+		}
+		if *asJSON {
+			b, _ := json.MarshalIndent(res, "", "  ")
+			fmt.Println(string(b))
+			return 0
+		}
+		fmt.Printf("[sql] rows=%d truncated=%v %.2fms\n", res.RowCount, res.Truncated, res.ElapsedMs)
+		if len(res.Columns) > 0 {
+			fmt.Println(strings.Join(res.Columns, "\t"))
+			for _, row := range res.Rows {
+				parts := make([]string, len(row))
+				for i, v := range row {
+					parts[i] = strings.ReplaceAll(fmt.Sprint(v), "\n", " ")
+				}
+				fmt.Println(strings.Join(parts, "\t"))
+			}
 		}
 		return 0
 
