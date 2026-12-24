@@ -12,6 +12,7 @@ import (
 	"github.com/sondertara/agent-brain-cli/internal/brief"
 	"github.com/sondertara/agent-brain-cli/internal/config"
 	"github.com/sondertara/agent-brain-cli/internal/defense"
+	"github.com/sondertara/agent-brain-cli/internal/harvest"
 	"github.com/sondertara/agent-brain-cli/internal/index"
 	"github.com/sondertara/agent-brain-cli/internal/integrations"
 	"github.com/sondertara/agent-brain-cli/internal/project"
@@ -156,6 +157,23 @@ func CollectChecks(env *config.RuntimeEnv) []config.CheckResult {
 	// 3. Multi-Agent Integrations
 	results = append(results, integrations.VerifyAll(cfg, env)...)
 
+	// 3b. Global Skill Budget Check (SkillsBench / anti-bloat cap <= 30)
+	globalSkillDir := filepath.Join(env.Home, ".agents", "skills")
+	globalSkillTotal := countSkillsDir(globalSkillDir)
+	if globalSkillTotal > harvest.GlobalSkillBudgetMax {
+		results = append(results, config.CheckResult{
+			Status:  "warn",
+			Section: integrations.VerifySection,
+			Message: fmt.Sprintf("Global ~/.agents/skills has %d skills (exceeds recommended <=%d budget; run `agent-brain harvest` to prune)", globalSkillTotal, harvest.GlobalSkillBudgetMax),
+		})
+	} else {
+		results = append(results, config.CheckResult{
+			Status:  "ok",
+			Section: integrations.VerifySection,
+			Message: fmt.Sprintf("Global skill budget healthy: %d/%d in ~/.agents/skills", globalSkillTotal, harvest.GlobalSkillBudgetMax),
+		})
+	}
+
 	// 4. Vault Hygiene & Memory Defense
 	secVault := "Pure Data Vault Hygiene & Memory Defense"
 	notes, _ := vault.LoadAllNotes(dataDir)
@@ -249,26 +267,22 @@ func RunStatus(env *config.RuntimeEnv, asJSON bool) int {
 	projects := project.List(cfg, env)
 
 	var counts index.Counts
+	var wm harvest.WatermarkStatus
 	if st, err := index.Open(env.IndexDBFile()); err == nil {
 		counts = st.Counts()
+		wm = harvest.CheckWatermark(st)
 		_ = st.Close()
 	}
 
-	countSkills := func(dir string) []string {
-		var out []string
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, e := range entries {
-				if e.IsDir() {
-					if _, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil {
-						out = append(out, e.Name())
-					}
-				}
-			}
+	builtinSkills := listSkillNames(env.BuiltinSkillsDir())
+	customSkills := listSkillNames(filepath.Join(dataDir, "skills"))
+	globalSkillTotal := countSkillsDir(filepath.Join(env.Home, ".agents", "skills"))
+	projectSkillTotal := 0
+	for _, p := range projects {
+		if len(p.BoundPaths) > 0 {
+			projectSkillTotal += countSkillsDir(filepath.Join(p.BoundPaths[0], ".agents", "skills"))
 		}
-		return out
 	}
-	builtinSkills := countSkills(env.BuiltinSkillsDir())
-	customSkills := countSkills(filepath.Join(dataDir, "skills"))
 
 	var agents []string
 	if arr, ok := state["agents"].([]any); ok {
@@ -286,10 +300,14 @@ func RunStatus(env *config.RuntimeEnv, asJSON bool) int {
 		"index_db":    env.IndexDBFile(),
 		"notes_count": len(notes),
 		"index":       counts,
+		"harvest":     wm,
 		"skills": map[string]any{
-			"builtin":      builtinSkills,
-			"custom":       customSkills,
-			"on_uninstall": cfg.Skills.OnUninstall,
+			"builtin":       builtinSkills,
+			"custom":        customSkills,
+			"global_total":  globalSkillTotal,
+			"global_budget": harvest.GlobalSkillBudgetMax,
+			"project_total": projectSkillTotal,
+			"on_uninstall":  cfg.Skills.OnUninstall,
 		},
 		"agents":   agents,
 		"projects": projects,
@@ -305,7 +323,13 @@ func RunStatus(env *config.RuntimeEnv, asJSON bool) int {
 	fmt.Printf("Data Dir : %s (%d markdown notes)\n", dataDir, len(notes))
 	fmt.Printf("Index DB : %s (%d active obs, %d superseded; %d L2 sessions / %d turns)\n",
 		env.IndexDBFile(), counts.ActiveObs, counts.SupersededObs, counts.Sessions, counts.SessionTurns)
-	fmt.Printf("Skills   : %d builtin, %d custom (on_uninstall=%s)\n", len(builtinSkills), len(customSkills), cfg.Skills.OnUninstall)
+	lastH := wm.LastHarvestAt
+	if lastH == "" {
+		lastH = "(never)"
+	}
+	fmt.Printf("Harvest  : unreviewed=%d (%dd span), last=%s, due=%v\n", wm.UnreviewedSessions, wm.DaysSpan, lastH, wm.Due)
+	fmt.Printf("Skills   : %d builtin, %d custom, %d/%d global, %d project (on_uninstall=%s)\n",
+		len(builtinSkills), len(customSkills), globalSkillTotal, harvest.GlobalSkillBudgetMax, projectSkillTotal, cfg.Skills.OnUninstall)
 	if len(agents) > 0 {
 		fmt.Printf("Agents   : %s\n", strings.Join(agents, ", "))
 	} else {
@@ -320,6 +344,22 @@ func RunStatus(env *config.RuntimeEnv, asJSON bool) int {
 		fmt.Printf("  - %s: %s\n", p.Slug, bp)
 	}
 	return 0
+}
+
+func listSkillNames(dir string) []string {
+	var out []string
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if _, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil {
+				out = append(out, e.Name())
+			}
+		}
+	}
+	return out
+}
+
+func countSkillsDir(dir string) int {
+	return len(listSkillNames(dir))
 }
 
 type UninstallOpts struct {

@@ -1,6 +1,6 @@
 # agent-brain-cli (v2)
 
-零依赖、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI —— **纯 Go 静态单二进制（`CGO_ENABLED=0`） + L0/L1/L2 三层记忆架构 + 内嵌 SQLite FTS5 + 跨宿主 L2 会话归档 + 5 工具 stdio MCP**。
+零依赖、纯文件优先的多 Agent 统一记忆与 Skill 治理 CLI —— **纯 Go 静态单二进制（`CGO_ENABLED=0`） + L0/L1/L2 三层记忆架构 + 内嵌 SQLite FTS5 + 跨宿主 L2 会话归档与动作遥测 + 6 工具 stdio MCP**。
 
 ## 1. 核心架构（L0 / L1 / L2）
 
@@ -17,7 +17,7 @@
 - **代码、索引与数据彻底分离**：
   - 个人记忆与自定义跨项目 Skill 存于纯文本数据仓 `storage.data_dir`（默认 `~/agent-brain`），可直接推私有 Git 同步；
   - 衍生 FTS5 索引位于 `~/.local/state/agent-brain/index.db`；
-  - 5 个内置元技能释放至 `~/.local/share/agent-brain/builtin-skills/`，卸载时自动清理，用户自建 Skill 默认**实体还原**（`materialize`）。
+  - 2 个精简内置元技能（`brain-protocol`、`skill-distill`）释放至 `~/.local/share/agent-brain/builtin-skills/`（旧版冗余元技能自动清理），卸载时自动解链，用户自建 Skill 默认**实体还原**（`materialize`）。
 
 ## 2. 安装与卸载
 
@@ -59,11 +59,12 @@ agent-brain supersede --old-id <id> --content "..." --rationale "..."
 agent-brain sessions sync [--force]                 # 增量同步 4 宿主 L2 会话归档
 agent-brain sessions search "<query>" [--agent antigravity|omp|opencode|claude] [--project <slug>]
 agent-brain sessions read <session_id> [--from 0 --to 10]
+agent-brain harvest [--days 14] [--project <slug>] [--include-covered] [--mark-reviewed] [--json]
 agent-brain project init [dir] [--slug <name>]      # 绑定 Git 或非 Git 目录
 agent-brain project list
 agent-brain project rm <slug-or-dir> [--purge]
 agent-brain config [show|path|set|edit]
-agent-brain mcp                                     # 启动 5 工具 stdio MCP 服务
+agent-brain mcp                                     # 启动 6 工具 stdio MCP 服务
 agent-brain uninstall [--purge-data] [--unlink-skills]
 ```
 
@@ -76,21 +77,23 @@ agent-brain uninstall [--purge-data] [--unlink-skills]
 | `memory_supersede` | 按 ID 取代过时观察，保留 `superseded` 谱系与 `rationale` |
 | `session_search` | 跨宿主检索 L2 历史会话（Antigravity / OMP / OpenCode v2 / Claude Code） |
 | `session_read` | 按 `session_id` 与 turn 范围分页读取 L2 原始会话全文 |
+| `harvest_candidates` | 零 LLM 挖掘 L2 会话与动作遥测（Skill 失败修补、Negative-Delta 门控工作流候选、规则纠偏与僵尸技能剪枝建议） |
 
 ## 5. 源码结构与测试
 
 ```text
 cmd/agent-brain/        # CLI 入口（含灵活参数排序解析与 SessionStart hook 子命令）
 internal/
-├── assets/             # go:embed 规则模板、5 内置元技能、OMP/OpenCode 插件、Vault 骨架
+├── assets/             # go:embed 规则模板、2 内置元技能、OMP/OpenCode 插件、Vault 骨架
 ├── brief/              # L0 热缓存 + L1 高嗅觉索引构建器与多宿主 Hook 输出格式
 ├── config/             # XDG RuntimeEnv、TOML 配置、JSONC 解析与原子 FilePatcher
 ├── defense/            # Memory Defense 敏感信息扫描、写拦截与 L2 脱敏
-├── doctor/             # Reconcile 收敛引擎、体检检查与安全卸载
+├── doctor/             # Reconcile 收敛引擎、体检检查、全局技能预算告警与安全卸载
 ├── evals/              # 真实场景回归测试（防跨项目泄漏、Git 过期、L1/L2 闭环、MCP）
-├── index/              # 纯 Go SQLite FTS5 衍生索引 + 4 宿主 L2 流式解析器
+├── harvest/            # AutoDream 4 阶段 L2 巩固挖掘引擎（Tool-IDF、Negative-Delta、CODESKILL 修补）
+├── index/              # 纯 Go SQLite FTS5 衍生索引 + 4 宿主 L2 流式解析器与动作遥测
 ├── integrations/       # 6 宿主适配器（Antigravity/Claude/Cursor/OMP/Codex/OpenCode v1 & v2）+ SkillManager
-├── mcp/                # JSON-RPC 2.0 stdio MCP 服务（5 工具）
+├── mcp/                # JSON-RPC 2.0 stdio MCP 服务（6 工具）
 ├── project/            # 4 层项目解析器与目录绑定注册表
 ├── tokenize/           # CJK bigram + camelCase/snake_case 代码分词器
 └── vault/              # Markdown/Frontmatter 解析、原子写入、Supersession 与 Git 锚点检查

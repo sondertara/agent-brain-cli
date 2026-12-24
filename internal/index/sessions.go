@@ -47,6 +47,7 @@ type parsedSession struct {
 	SourcePath  string
 	UpdatedAt   string
 	Turns       []parsedTurn
+	Telemetry   SessionTelemetry
 }
 
 // SyncSessions incrementally indexes L2 raw sessions from enabled host agents.
@@ -78,23 +79,61 @@ func (s *Store) SyncSessions(cfg config.AppConfig, env *config.RuntimeEnv, force
 			_ = rows.Close()
 		}
 	} else {
+		_, _ = s.db.Exec(`DELETE FROM session_telemetry`)
 		_, _ = s.db.Exec(`DELETE FROM sessions_fts`)
 		_, _ = s.db.Exec(`DELETE FROM session_turns`)
 		_, _ = s.db.Exec(`DELETE FROM sessions`)
 		_, _ = s.db.Exec(`DELETE FROM sync_state WHERE kind = 'session'`)
 	}
 
-	resolveSlug := func(cwd string) string {
-		if cwd == "" {
-			return ""
-		}
-		for bp, sl := range projMap {
-			if cwd == bp || strings.HasPrefix(cwd, bp+string(filepath.Separator)) {
-				return sl
+	knownProjects := project.List(cfg, env)
+	resolveSlug := func(sess *parsedSession) string {
+		cwd := sess.CWD
+		if cwd != "" {
+			for bp, sl := range projMap {
+				if cwd == bp || strings.HasPrefix(cwd, bp+string(filepath.Separator)) {
+					return sl
+				}
+			}
+			if m := project.Resolve(cwd, nil, dataDir, env); m != nil {
+				return m.Slug
 			}
 		}
-		if m := project.Resolve(cwd, nil, dataDir, env); m != nil {
-			return m.Slug
+		// Fallback for unscoped / tmp cwds: count known project slug mentions across cwd, edits, and first 10 turns.
+		if len(knownProjects) > 0 {
+			var sb strings.Builder
+			sb.WriteString(strings.ToLower(sess.CWD))
+			sb.WriteByte(' ')
+			sb.WriteString(strings.ToLower(sess.Title))
+			sb.WriteByte(' ')
+			for _, ed := range sess.Telemetry.EditedDirs {
+				sb.WriteString(strings.ToLower(ed))
+				sb.WriteByte(' ')
+			}
+			for i, t := range sess.Turns {
+				if i >= 10 {
+					break
+				}
+				sb.WriteString(strings.ToLower(truncateChars(t.Content, 800)))
+				sb.WriteByte(' ')
+			}
+			hay := sb.String()
+			bestSlug := ""
+			bestHits := 2 // require >= 3 mentions
+			for _, kp := range knownProjects {
+				slugLow := strings.ToLower(kp.Slug)
+				if len(slugLow) < 4 {
+					continue
+				}
+				hits := strings.Count(hay, slugLow)
+				if hits > bestHits {
+					bestHits = hits
+					bestSlug = kp.Slug
+				}
+			}
+			if bestSlug != "" {
+				return bestSlug
+			}
 		}
 		return ""
 	}
@@ -119,7 +158,7 @@ func (s *Store) SyncSessions(cfg config.AppConfig, env *config.RuntimeEnv, force
 			sess := parseAntigravityTranscript(path, maxChars)
 			if sess != nil && len(sess.Turns) > 0 {
 				if sess.ProjectSlug == "" {
-					sess.ProjectSlug = resolveSlug(sess.CWD)
+					sess.ProjectSlug = resolveSlug(sess)
 				}
 				if err := s.upsertSession(sess, key, mt, sz); err == nil {
 					stats.SourcesUpdated++
@@ -147,7 +186,7 @@ func (s *Store) SyncSessions(cfg config.AppConfig, env *config.RuntimeEnv, force
 			}
 			sess := parseOMPSession(path, maxChars)
 			if sess != nil && len(sess.Turns) > 0 {
-				sess.ProjectSlug = resolveSlug(sess.CWD)
+				sess.ProjectSlug = resolveSlug(sess)
 				if err := s.upsertSession(sess, key, mt, sz); err == nil {
 					stats.SourcesUpdated++
 				}
@@ -174,7 +213,7 @@ func (s *Store) SyncSessions(cfg config.AppConfig, env *config.RuntimeEnv, force
 			}
 			sess := parseClaudeSession(path, maxChars)
 			if sess != nil && len(sess.Turns) > 0 {
-				sess.ProjectSlug = resolveSlug(sess.CWD)
+				sess.ProjectSlug = resolveSlug(sess)
 				if err := s.upsertSession(sess, key, mt, sz); err == nil {
 					stats.SourcesUpdated++
 				}
@@ -203,7 +242,7 @@ func (s *Store) SyncSessions(cfg config.AppConfig, env *config.RuntimeEnv, force
 					if len(sess.Turns) == 0 {
 						continue
 					}
-					sess.ProjectSlug = resolveSlug(sess.CWD)
+					sess.ProjectSlug = resolveSlug(sess)
 					if err := s.upsertSession(sess, "", 0, 0); err == nil {
 						updated = true
 					}
@@ -230,6 +269,7 @@ func (s *Store) upsertSession(sess *parsedSession, syncKey string, mt, sz int64)
 	if err != nil {
 		return err
 	}
+	_, _ = tx.Exec(`DELETE FROM session_telemetry WHERE session_id = ?`, sess.SessionID)
 	_, _ = tx.Exec(`DELETE FROM sessions_fts WHERE session_id = ?`, sess.SessionID)
 	_, _ = tx.Exec(`DELETE FROM session_turns WHERE session_id = ?`, sess.SessionID)
 	_, err = tx.Exec(
@@ -238,6 +278,18 @@ func (s *Store) upsertSession(sess *parsedSession, syncKey string, mt, sz int64)
 		sess.SessionID, sess.Agent, sess.Title, sess.CWD, sess.ProjectSlug, sess.SourcePath, sess.UpdatedAt, len(sess.Turns),
 	)
 	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	skJSON, _ := json.Marshal(nonNilSlice(sess.Telemetry.SkillsLoaded))
+	cmdJSON, _ := json.Marshal(nonNilSlice(sess.Telemetry.CmdStems))
+	edJSON, _ := json.Marshal(nonNilSlice(sess.Telemetry.EditedDirs))
+	peJSON, _ := json.Marshal(nonNilSlice(sess.Telemetry.PostSkillErrors))
+	if _, err := tx.Exec(
+		`INSERT OR REPLACE INTO session_telemetry(session_id, skills_loaded, cmd_stems, edited_dirs, tool_errors, post_skill_errors)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
+		sess.SessionID, string(skJSON), string(cmdJSON), string(edJSON), sess.Telemetry.ToolErrors, string(peJSON),
+	); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -306,10 +358,17 @@ func parseAntigravityTranscript(path string, maxChars int) *parsedSession {
 	}
 
 	reader := bufio.NewReaderSize(f, 256*1024)
+	tel := newTelemetryCollector()
 	turnIdx := 0
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			// Fast byte check for non-zero shell exit codes in tool responses.
+			if bytes.Contains(line, []byte(`"GENERIC"`)) &&
+				bytes.Contains(line, []byte("Command exited with code ")) &&
+				!bytes.Contains(line, []byte("Command exited with code 0")) {
+				tel.RecordError()
+			}
 			// Fast pre-check before JSON unmarshal.
 			if bytes.Contains(line, []byte(`"USER_INPUT"`)) ||
 				bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) ||
@@ -318,6 +377,10 @@ func parseAntigravityTranscript(path string, maxChars int) *parsedSession {
 					Type      string `json:"type"`
 					CreatedAt string `json:"created_at"`
 					Content   string `json:"content"`
+					ToolCalls []struct {
+						Name string         `json:"name"`
+						Args map[string]any `json:"args"`
+					} `json:"tool_calls"`
 				}
 				if json.Unmarshal(line, &row) == nil {
 					switch row.Type {
@@ -352,6 +415,28 @@ func parseAntigravityTranscript(path string, maxChars int) *parsedSession {
 							turnIdx++
 						}
 					case "PLANNER_RESPONSE":
+						for _, tc := range row.ToolCalls {
+							switch tc.Name {
+							case "read_file":
+								tel.RecordSkillRef(unquoteMaybeJSON(tc.Args["Path"]))
+							case "run_command":
+								tel.RecordShellCommand(unquoteMaybeJSON(tc.Args["CommandLine"]))
+							case "mcp_agy-fast_fast_run_checks":
+								for _, item := range parseMapSliceMaybeJSON(tc.Args["commands"]) {
+									if c, ok := item["command"].(string); ok {
+										tel.RecordShellCommand(c)
+									}
+								}
+							case "edit_file", "write_file":
+								tel.RecordEditPath(unquoteMaybeJSON(tc.Args["Path"]))
+							case "mcp_agy-fast_fast_apply_edits":
+								for _, item := range parseMapSliceMaybeJSON(tc.Args["edits"]) {
+									if p, ok := item["path"].(string); ok {
+										tel.RecordEditPath(p)
+									}
+								}
+							}
+						}
 						txt := truncateChars(row.Content, maxChars)
 						if txt != "" {
 							sess.UpdatedAt = row.CreatedAt
@@ -374,6 +459,7 @@ func parseAntigravityTranscript(path string, maxChars int) *parsedSession {
 			break
 		}
 	}
+	sess.Telemetry = tel.Build()
 	return sess
 }
 
@@ -392,10 +478,16 @@ func parseOMPSession(path string, maxChars int) *parsedSession {
 	}
 
 	reader := bufio.NewReaderSize(f, 512*1024)
+	tel := newTelemetryCollector()
 	turnIdx := 0
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			if bytes.Contains(line, []byte(`"role":"toolResult"`)) &&
+				(bytes.Contains(line, []byte(`"isError":true`)) ||
+					(bytes.Contains(line, []byte("exited with code ")) && !bytes.Contains(line, []byte("exited with code 0")))) {
+				tel.RecordError()
+			}
 			isHeader := bytes.Contains(line, []byte(`"type":"session"`)) || bytes.Contains(line, []byte(`"type":"title"`))
 			isMsg := bytes.Contains(line, []byte(`"type":"message"`)) &&
 				(bytes.Contains(line, []byte(`"role":"user"`)) || bytes.Contains(line, []byte(`"role":"assistant"`)))
@@ -429,6 +521,9 @@ func parseOMPSession(path string, maxChars int) *parsedSession {
 						}
 					case "message":
 						if row.Message != nil && (row.Message.Role == "user" || row.Message.Role == "assistant") {
+							if row.Message.Role == "assistant" {
+								extractOMPToolCalls(row.Message.Content, tel)
+							}
 							txt := truncateChars(extractTextContent(row.Message.Content), maxChars)
 							if txt != "" {
 								if sess.Title == "" && row.Message.Role == "user" {
@@ -457,6 +552,7 @@ func parseOMPSession(path string, maxChars int) *parsedSession {
 			break
 		}
 	}
+	sess.Telemetry = tel.Build()
 	return sess
 }
 
@@ -475,10 +571,14 @@ func parseClaudeSession(path string, maxChars int) *parsedSession {
 	}
 
 	reader := bufio.NewReaderSize(f, 512*1024)
+	tel := newTelemetryCollector()
 	turnIdx := 0
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			if bytes.Contains(line, []byte(`"is_error":true`)) {
+				tel.RecordError()
+			}
 			if bytes.Contains(line, []byte(`"user"`)) || bytes.Contains(line, []byte(`"assistant"`)) {
 				var row struct {
 					Type      string `json:"type"`
@@ -498,6 +598,9 @@ func parseClaudeSession(path string, maxChars int) *parsedSession {
 						sess.CWD = row.CWD
 					}
 					if row.Message != nil && (row.Message.Role == "user" || row.Message.Role == "assistant") {
+						if row.Message.Role == "assistant" {
+							extractClaudeToolUses(row.Message.Content, tel)
+						}
 						txt := truncateChars(extractTextContent(row.Message.Content), maxChars)
 						if txt != "" {
 							if sess.Title == "" && row.Message.Role == "user" {
@@ -525,6 +628,7 @@ func parseClaudeSession(path string, maxChars int) *parsedSession {
 			break
 		}
 	}
+	sess.Telemetry = tel.Build()
 	return sess
 }
 
@@ -576,6 +680,11 @@ func parseOpenCodeDB(dbPath string, maxChars int) []*parsedSession {
 	}
 	defer mrows.Close()
 
+	telBySID := make(map[string]*telemetryCollector, len(ordered))
+	for _, ps := range ordered {
+		telBySID[ps.SessionID] = newTelemetryCollector()
+	}
+
 	for mrows.Next() {
 		var sid, mtype, rawData string
 		var createdMs int64
@@ -592,6 +701,9 @@ func parseOpenCodeDB(dbPath string, maxChars int) []*parsedSession {
 		}
 		if json.Unmarshal([]byte(rawData), &payload) != nil {
 			continue
+		}
+		if mtype == "assistant" && len(payload.Content) > 0 {
+			extractOpenCodeTools(payload.Content, telBySID[ps.SessionID])
 		}
 		txt := payload.Text
 		if txt == "" && len(payload.Content) > 0 {
@@ -612,7 +724,132 @@ func parseOpenCodeDB(dbPath string, maxChars int) []*parsedSession {
 			Content:   txt,
 		})
 	}
+	for _, ps := range ordered {
+		if tc := telBySID[ps.SessionID]; tc != nil {
+			ps.Telemetry = tc.Build()
+		}
+	}
 	return ordered
+}
+
+func nonNilSlice(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
+func extractOMPToolCalls(raw json.RawMessage, tel *telemetryCollector) {
+	if tel == nil || !bytes.Contains(raw, []byte(`"toolCall"`)) {
+		return
+	}
+	var blocks []struct {
+		Type      string         `json:"type"`
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return
+	}
+	for _, b := range blocks {
+		if b.Type != "toolCall" {
+			continue
+		}
+		switch b.Name {
+		case "read":
+			if p, ok := b.Arguments["path"].(string); ok {
+				tel.RecordSkillRef(p)
+			}
+		case "bash":
+			if c, ok := b.Arguments["command"].(string); ok {
+				tel.RecordShellCommand(c)
+			}
+		case "edit", "write":
+			if p, ok := b.Arguments["path"].(string); ok {
+				tel.RecordEditPath(p)
+			}
+		}
+	}
+}
+
+func extractClaudeToolUses(raw json.RawMessage, tel *telemetryCollector) {
+	if tel == nil || !bytes.Contains(raw, []byte(`"tool_use"`)) {
+		return
+	}
+	var blocks []struct {
+		Type  string         `json:"type"`
+		Name  string         `json:"name"`
+		Input map[string]any `json:"input"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return
+	}
+	for _, b := range blocks {
+		if b.Type != "tool_use" {
+			continue
+		}
+		switch b.Name {
+		case "Read":
+			if p, ok := b.Input["file_path"].(string); ok {
+				tel.RecordSkillRef(p)
+			}
+		case "Skill":
+			if sk, ok := b.Input["skill"].(string); ok {
+				tel.RecordSkillRef(sk)
+			}
+		case "Bash":
+			if c, ok := b.Input["command"].(string); ok {
+				tel.RecordShellCommand(c)
+			}
+		case "Edit", "Write", "MultiEdit":
+			if p, ok := b.Input["file_path"].(string); ok {
+				tel.RecordEditPath(p)
+			}
+		}
+	}
+}
+
+func extractOpenCodeTools(raw json.RawMessage, tel *telemetryCollector) {
+	if tel == nil || !bytes.Contains(raw, []byte(`"tool"`)) {
+		return
+	}
+	var blocks []struct {
+		Type  string `json:"type"`
+		Name  string `json:"name"`
+		State *struct {
+			Status string         `json:"status"`
+			Input  map[string]any `json:"input"`
+		} `json:"state"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return
+	}
+	for _, b := range blocks {
+		if b.Type != "tool" || b.State == nil {
+			continue
+		}
+		switch b.Name {
+		case "skill":
+			if id, ok := b.State.Input["id"].(string); ok {
+				tel.RecordSkillRef(id)
+			}
+		case "read":
+			if p, ok := b.State.Input["path"].(string); ok {
+				tel.RecordSkillRef(p)
+			}
+		case "shell":
+			if c, ok := b.State.Input["command"].(string); ok {
+				tel.RecordShellCommand(c)
+			}
+		case "edit", "write":
+			if p, ok := b.State.Input["path"].(string); ok {
+				tel.RecordEditPath(p)
+			}
+		}
+		if b.State.Status == "error" {
+			tel.RecordError()
+		}
+	}
 }
 
 func extractTextContent(raw json.RawMessage) string {

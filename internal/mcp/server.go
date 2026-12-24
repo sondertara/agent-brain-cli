@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sondertara/agent-brain-cli/internal/config"
+	"github.com/sondertara/agent-brain-cli/internal/harvest"
 	"github.com/sondertara/agent-brain-cli/internal/index"
 	"github.com/sondertara/agent-brain-cli/internal/project"
 	"github.com/sondertara/agent-brain-cli/internal/vault"
@@ -34,7 +35,7 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// Server serves the 5-tool Agent Brain v2 MCP protocol over stdio.
+// Server serves the 6-tool Agent Brain v2 MCP protocol over stdio.
 type Server struct {
 	Env *config.RuntimeEnv
 	Cfg config.AppConfig
@@ -129,7 +130,7 @@ func (s *Server) handleRaw(raw []byte) *rpcResponse {
 					"name":    "agent-brain",
 					"version": config.Version,
 				},
-				"instructions": "L0/L1 memory baseline is injected at SessionStart. Use memory_search/session_search/session_read only when cross-project notes or archived L2 session details are needed; use memory_write/memory_supersede for durable rules, decisions, and pitfalls (secrets are blocked by Memory Defense).",
+				"instructions": "L0/L1 memory baseline is injected at SessionStart. Use memory_search/session_search/session_read only when cross-project notes or archived L2 session details are needed; use memory_write/memory_supersede for durable rules, decisions, and pitfalls (secrets are blocked by Memory Defense); use harvest_candidates during /learn or periodic consolidation.",
 			},
 		}
 	case "ping":
@@ -230,6 +231,19 @@ func toolDefinitions() []map[string]any {
 					"max_chars":  map[string]any{"type": "integer", "description": "Max total characters to return (default 16000)"},
 				},
 				"required": []string{"session_id"},
+			},
+		},
+		{
+			"name":        "harvest_candidates",
+			"description": "Deterministically mine L2 cross-agent sessions & telemetry (zero LLM) for post-skill error repairs (CODESKILL), recurring non-standard workflow candidates (SkillsBench Negative-Delta gated), novel user rules/pivots, high-friction debug sessions, and global skill hygiene/pruning advisories.",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"days":            map[string]any{"type": "integer", "description": "Optional lookback window in days (0 = since last_harvest_at or 14d)"},
+					"project":         map[string]any{"type": "string", "description": "Optional project slug filter"},
+					"include_covered": map[string]any{"type": "boolean", "description": "Include already-covered workflows and rules (default false)"},
+					"mark_reviewed":   map[string]any{"type": "boolean", "description": "Advance last_harvest_at watermark to now after consolidation (default false)"},
+				},
 			},
 		},
 	}
@@ -436,6 +450,32 @@ func (s *Server) dispatchTool(name string, rawArgs json.RawMessage) (any, error)
 		}
 		defer st.Close()
 		return st.ReadSession(args.SessionID, args.FromTurn, args.ToTurn, args.MaxChars)
+
+	case "harvest_candidates":
+		var args struct {
+			Days           int    `json:"days"`
+			Project        string `json:"project"`
+			IncludeCovered bool   `json:"include_covered"`
+			MarkReviewed   bool   `json:"mark_reviewed"`
+		}
+		if len(rawArgs) > 0 {
+			if err := json.Unmarshal(rawArgs, &args); err != nil {
+				return nil, err
+			}
+		}
+		st, err := index.Open(s.Env.IndexDBFile())
+		if err != nil {
+			return nil, err
+		}
+		defer st.Close()
+		_, _ = st.SyncMemory(dataDir, false)
+		_, _ = st.SyncSessions(s.Cfg, s.Env, false)
+		return harvest.Run(st, s.Cfg, s.Env, harvest.Options{
+			Days:           args.Days,
+			Project:        args.Project,
+			IncludeCovered: args.IncludeCovered,
+			MarkReviewed:   args.MarkReviewed,
+		})
 
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)

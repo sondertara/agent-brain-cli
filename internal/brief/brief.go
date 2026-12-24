@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/sondertara/agent-brain-cli/internal/config"
+	"github.com/sondertara/agent-brain-cli/internal/harvest"
+	"github.com/sondertara/agent-brain-cli/internal/index"
 	"github.com/sondertara/agent-brain-cli/internal/project"
 	"github.com/sondertara/agent-brain-cli/internal/vault"
 )
@@ -169,10 +171,21 @@ func BuildSessionStart(p HookPayload, cfg config.AppConfig, env *config.RuntimeE
 	if len(sections) == 0 {
 		return ""
 	}
+	footer := "L0 baseline + L1 index loaded once for this session. Focus on repo code and docs first; call `read_file` or `agent-brain` MCP (`memory_search`, `session_search`, `session_read`) only when cross-project notes or archived sessions (L2) are genuinely needed."
+	// Dual-gate consolidation notice (never create index.db on SessionStart if missing).
+	if _, err := os.Stat(env.IndexDBFile()); err == nil {
+		if st, oerr := index.Open(env.IndexDBFile()); oerr == nil {
+			wm := harvest.CheckWatermark(st)
+			_ = st.Close()
+			if wm.Due {
+				footer += fmt.Sprintf("\n[Consolidation notice: %d unreviewed sessions over %dd since last harvest — do NOT interrupt the user's current task; suggest \"/learn\" or \"harvest_candidates\" only at milestone end or when asked to reflect.]", wm.UnreviewedSessions, wm.DaysSpan)
+			}
+		}
+	}
 	return "<agent-brain-context mode=\"l0-l1-static\">\n" +
 		strings.Join(sections, "\n\n") +
 		"\n</agent-brain-context>\n" +
-		"L0 baseline + L1 index loaded once for this session. Focus on repo code and docs first; call `read_file` or `agent-brain` MCP (`memory_search`, `session_search`, `session_read`) only when cross-project notes or archived sessions (L2) are genuinely needed."
+		footer
 }
 
 func buildL1Index(dataDir string, loadedFiles map[string]bool, activeSlug string, cfg config.AppConfig, env *config.RuntimeEnv) []string {

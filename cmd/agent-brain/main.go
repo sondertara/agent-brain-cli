@@ -12,6 +12,7 @@ import (
 	"github.com/sondertara/agent-brain-cli/internal/brief"
 	"github.com/sondertara/agent-brain-cli/internal/config"
 	"github.com/sondertara/agent-brain-cli/internal/doctor"
+	"github.com/sondertara/agent-brain-cli/internal/harvest"
 	"github.com/sondertara/agent-brain-cli/internal/index"
 	"github.com/sondertara/agent-brain-cli/internal/mcp"
 	"github.com/sondertara/agent-brain-cli/internal/project"
@@ -35,9 +36,10 @@ Commands:
   write       Write an atomic observation into a vault note (enforces Memory Defense)
   supersede   Replace an outdated observation by ID with rationale
   sessions    Index, search, and read L2 archived sessions (Antigravity/OMP/OpenCode/Claude)
+  harvest     Mine L2 telemetry for skill repairs, recurring workflows, rules, & pruning (alias: distill)
   project     Manage project memory folders and local path bindings (init/list/rm)
   config      View or update ~/.config/agent-brain/config.toml (show/path/set/edit)
-  mcp         Run the 5-tool stdio MCP server
+  mcp         Run the 6-tool stdio MCP server
   uninstall   Surgically remove agent integrations and runtime (preserves vault by default)
 `, config.Version)
 }
@@ -72,6 +74,8 @@ func run(args []string) int {
 		return cmdSupersede(rest, env)
 	case "sessions":
 		return cmdSessions(rest, env)
+	case "harvest", "distill":
+		return cmdHarvest(rest, env)
 	case "project":
 		return cmdProject(rest, env)
 	case "config":
@@ -438,6 +442,52 @@ func cmdSessions(args []string, env *config.RuntimeEnv) int {
 		fmt.Fprintf(os.Stderr, "Unknown sessions subcommand: %s\n", sub)
 		return 2
 	}
+}
+
+func cmdHarvest(args []string, env *config.RuntimeEnv) int {
+	fs := flag.NewFlagSet("harvest", flag.ContinueOnError)
+	days := fs.Int("days", 0, "Lookback window in days (0 = since last_harvest_at or 14d)")
+	proj := fs.String("project", "", "Optional project slug filter")
+	includeCovered := fs.Bool("include-covered", false, "Include already-covered workflows and rules")
+	markReviewed := fs.Bool("mark-reviewed", false, "Advance last_harvest_at watermark to now")
+	noSync := fs.Bool("no-sync", false, "Skip incremental L1/L2 sync before harvesting")
+	asJSON := fs.Bool("json", false, "Output JSON")
+	if err := parseFlexible(fs, args); err != nil {
+		return 2
+	}
+	cfg, err := config.Load(env)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	dataDir := cfg.Storage.ResolvedDataDir(env)
+	st, err := index.Open(env.IndexDBFile())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	defer st.Close()
+	if !*noSync {
+		_, _ = st.SyncMemory(dataDir, false)
+		_, _ = st.SyncSessions(cfg, env, false)
+	}
+	rep, err := harvest.Run(st, cfg, env, harvest.Options{
+		Days:           *days,
+		Project:        *proj,
+		IncludeCovered: *includeCovered,
+		MarkReviewed:   *markReviewed,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(rep, "", "  ")
+		fmt.Println(string(b))
+		return 0
+	}
+	fmt.Print(harvest.FormatReport(rep))
+	return 0
 }
 
 func cmdProject(args []string, env *config.RuntimeEnv) int {

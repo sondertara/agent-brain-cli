@@ -21,7 +21,7 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 
 	srv := NewServer(env, cfg)
 
-	// 1. Initialize + tools/list + memory_write + memory_search + memory_supersede + secret block
+	// 1. Initialize + tools/list + memory_write + memory_search + secret block + harvest_candidates
 	reqs := []map[string]any{
 		{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2024-11-05"}},
 		{"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -57,6 +57,13 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 				},
 			},
 		},
+		{
+			"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+			"params": map[string]any{
+				"name":      "harvest_candidates",
+				"arguments": map[string]any{"days": 14, "mark_reviewed": true},
+			},
+		},
 	}
 
 	var inBuf bytes.Buffer
@@ -71,11 +78,11 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(outBuf.String()), "\n")
-	if len(lines) != 5 { // notification produces no response
-		t.Fatalf("expected 5 JSON-RPC responses, got %d:\n%s", len(lines), outBuf.String())
+	if len(lines) != 6 { // notification produces no response
+		t.Fatalf("expected 6 JSON-RPC responses, got %d:\n%s", len(lines), outBuf.String())
 	}
 
-	// Verify exactly 5 tools
+	// Verify exactly 6 tools
 	var listResp struct {
 		Result struct {
 			Tools []struct {
@@ -86,8 +93,8 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
 		t.Fatal(err)
 	}
-	if len(listResp.Result.Tools) != 5 {
-		t.Fatalf("expected exactly 5 MCP tools, got %d: %+v", len(listResp.Result.Tools), listResp.Result.Tools)
+	if len(listResp.Result.Tools) != 6 {
+		t.Fatalf("expected exactly 6 MCP tools, got %d: %+v", len(listResp.Result.Tools), listResp.Result.Tools)
 	}
 
 	// Verify memory_search found the written note
@@ -98,5 +105,10 @@ func TestMCPStdioFiveToolsEndToEnd(t *testing.T) {
 	// Verify Memory Defense blocked secret write with isError=true
 	if !strings.Contains(lines[4], `"isError":true`) || !strings.Contains(lines[4], "github_token") {
 		t.Fatalf("expected Memory Defense isError on secret write, got: %s", lines[4])
+	}
+
+	// Verify harvest_candidates returned report and set watermark
+	if strings.Contains(lines[5], `"isError":true`) || !strings.Contains(lines[5], "last_harvest_at") || !strings.Contains(lines[5], "skill_hygiene") {
+		t.Fatalf("expected valid harvest_candidates response with watermark, got: %s", lines[5])
 	}
 }

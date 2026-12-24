@@ -16,7 +16,7 @@ import (
 	"github.com/sondertara/agent-brain-cli/internal/vault"
 )
 
-const schemaVersion = "3"
+const schemaVersion = "4"
 
 // Store wraps the derived SQLite FTS5 index (~/.local/state/agent-brain/index.db).
 type Store struct {
@@ -51,16 +51,28 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) initSchema() error {
-	// Check if schema version matches; if old or corrupted, recreate derived tables cleanly.
+	// Check if schema version matches; if old or corrupted, recreate derived tables cleanly
+	// while preserving non-schema meta keys (e.g. last_harvest_at).
 	var ver string
 	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&ver)
 	if err == nil && ver == schemaVersion {
 		return nil
 	}
+	savedMeta := make(map[string]string)
+	if mrows, merr := s.db.Query(`SELECT key, value FROM meta WHERE key != 'schema_version'`); merr == nil {
+		for mrows.Next() {
+			var k, v string
+			if mrows.Scan(&k, &v) == nil && k != "" {
+				savedMeta[k] = v
+			}
+		}
+		_ = mrows.Close()
+	}
 	stmts := []string{
 		`DROP TABLE IF EXISTS memory_fts`,
 		`DROP TABLE IF EXISTS memory_obs`,
 		`DROP TABLE IF EXISTS note_links`,
+		`DROP TABLE IF EXISTS session_telemetry`,
 		`DROP TABLE IF EXISTS sessions_fts`,
 		`DROP TABLE IF EXISTS session_turns`,
 		`DROP TABLE IF EXISTS sessions`,
@@ -137,6 +149,14 @@ func (s *Store) initSchema() error {
 			content_tok,
 			tokenize = 'unicode61 tokenchars ''._-'''
 		)`,
+		`CREATE TABLE session_telemetry (
+			session_id TEXT PRIMARY KEY,
+			skills_loaded TEXT NOT NULL DEFAULT '[]',
+			cmd_stems TEXT NOT NULL DEFAULT '[]',
+			edited_dirs TEXT NOT NULL DEFAULT '[]',
+			tool_errors INTEGER NOT NULL DEFAULT 0,
+			post_skill_errors TEXT NOT NULL DEFAULT '[]'
+		)`,
 		`INSERT INTO meta(key, value) VALUES ('schema_version', '` + schemaVersion + `')`,
 	}
 	tx, err := s.db.Begin()
@@ -149,7 +169,28 @@ func (s *Store) initSchema() error {
 			return fmt.Errorf("init schema (%s): %w", stmt[:min(len(stmt), 40)], err)
 		}
 	}
+	for k, v := range savedMeta {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)`, k, v); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+// GetMeta retrieves a persisted metadata value from the index database.
+func (s *Store) GetMeta(key string) string {
+	var val string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&val); err != nil {
+		return ""
+	}
+	return val
+}
+
+// SetMeta persists a metadata key/value pair into the index database.
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)`, key, value)
+	return err
 }
 
 // MemorySyncStats summarizes a vault sync pass.

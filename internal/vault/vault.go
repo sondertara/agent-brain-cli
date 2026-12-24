@@ -801,12 +801,14 @@ func SyncBuiltinSkills(env *config.RuntimeEnv, dryRun bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	active := make(map[string]bool)
 	var names []string
 	for _, ent := range entries {
 		if !ent.IsDir() {
 			continue
 		}
 		name := ent.Name()
+		active[name] = true
 		names = append(names, name)
 		if dryRun {
 			continue
@@ -822,6 +824,15 @@ func SyncBuiltinSkills(env *config.RuntimeEnv, dryRun bool) ([]string, error) {
 		}
 		if err := config.WriteFileAtomic(dst, b, 0o644); err != nil {
 			return nil, err
+		}
+	}
+	if !dryRun {
+		if existing, err := os.ReadDir(dstRoot); err == nil {
+			for _, ent := range existing {
+				if !active[ent.Name()] {
+					_ = os.RemoveAll(filepath.Join(dstRoot, ent.Name()))
+				}
+			}
 		}
 	}
 	sort.Strings(names)
